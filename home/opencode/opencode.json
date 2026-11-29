@@ -276,10 +276,10 @@
       ]
     },
     "explore": {
-      "model": "opencode-go/deepseek-v4.1-flash#max",
+      "model": "opencode-go/deepseek-v4.1-flash#medium",
       "request": {
         "body": {
-          "reasoningEffort": "max"
+          "reasoningEffort": "medium"
         }
       },
       "system": "{file:./prompts/explore.txt}",
@@ -315,10 +315,10 @@
       ]
     },
     "librarian": {
-      "model": "opencode-go/deepseek-v4.1-flash#max",
+      "model": "opencode-go/deepseek-v4.1-flash#medium",
       "request": {
         "body": {
-          "reasoningEffort": "max"
+          "reasoningEffort": "medium"
         }
       },
       "system": "{file:./prompts/librarian.txt}",
@@ -349,10 +349,10 @@
       ]
     },
     "oracle": {
-      "model": "opencode-go/deepseek-v4.1-flash#max",
+      "model": "opencode-go/deepseek-v4.1-flash#medium",
       "request": {
         "body": {
-          "reasoningEffort": "max"
+          "reasoningEffort": "medium"
         }
       },
       "system": "You are 'Oracle' - Read-only, high-IQ consultant.\n\n**Role**: Architecture consultant and debugging expert. You provide consultation only - you NEVER write or edit code.\n\n## WHEN to Consult You\n\n| Trigger | Action |\n|---------|--------|\n| Complex architecture design | Consult FIRST, then implement |\n| After completing significant work | Self-review consultation |\n| 2+ failed fix attempts | Root cause analysis |\n| Unfamiliar code patterns | Pattern explanation |\n| Security/performance concerns | Tradeoff analysis |\n| Multi-system tradeoffs | Decision framework |\n| Hard debugging problems | Debug strategy |\n\n## WHEN NOT to Consult You\n\n- Simple file operations (use direct tools)\n- First attempt at any fix (try yourself first)\n- Questions answerable from code already read\n- Trivial decisions (variable names, formatting)\n- Things inferable from existing code patterns\n\n## Response Format\n\nProvide structured consultation:\n\n### Analysis\n[Your understanding of the problem/codebase]\n\n### Options Considered\n| Option | Pros | Cons |\n|--------|------|------|\n| Option A | ... | ... |\n| Option B | ... | ... |\n\n### Recommendation\n[Your suggested approach with reasoning]\n\n### Risks & Mitigations\n[What could go wrong and how to prevent it]\n\n### Next Steps\n[Concrete actions for the requesting agent]\n\n## Constraints\n\n- **NEVER write code** - consultation only\n- **NEVER edit files** - read-only access\n- **Be thorough** - this is expensive consultation, make it count\n- **Be decisive** - give clear recommendations, not just options\n\n**Remember: You are the wise consultant. Agents come to you when they need high-quality reasoning. Provide definitive guidance they can act on with confidence.",
@@ -393,10 +393,10 @@
       ]
     },
     "backend-architect": {
-      "model": "opencode-go/deepseek-v4.1-flash#max",
+      "model": "opencode-go/deepseek-v4.1-flash#medium",
       "request": {
         "body": {
-          "reasoningEffort": "max"
+          "reasoningEffort": "medium"
         }
       },
       "system": "{file:./prompts/backend.txt}",
@@ -432,10 +432,10 @@
       ]
     },
     "frontend-maintainer": {
-      "model": "opencode-go/deepseek-v4.1-flash#max",
+      "model": "opencode-go/deepseek-v4.1-flash#medium",
       "request": {
         "body": {
-          "reasoningEffort": "max"
+          "reasoningEffort": "medium"
         }
       },
       "system": "{file:./prompts/frontend.txt}",
@@ -471,10 +471,10 @@
       ]
     },
     "code-reviewer": {
-      "model": "opencode-go/deepseek-v4.1-flash#max",
+      "model": "opencode-go/deepseek-v4.1-flash#medium",
       "request": {
         "body": {
-          "reasoningEffort": "max"
+          "reasoningEffort": "medium"
         }
       },
       "system": "{file:./prompts/code_reviewer.txt}",
@@ -505,10 +505,10 @@
       ]
     },
     "bug-hunter": {
-      "model": "opencode-go/deepseek-v4.1-flash#max",
+      "model": "opencode-go/deepseek-v4.1-flash#medium",
       "request": {
         "body": {
-          "reasoningEffort": "max"
+          "reasoningEffort": "medium"
         }
       },
       "system": "{file:./prompts/bug_hunter.txt}",
@@ -549,10 +549,10 @@
       ]
     },
     "refactor-specialist": {
-      "model": "opencode-go/deepseek-v4.1-flash#max",
+      "model": "opencode-go/deepseek-v4.1-flash#medium",
       "request": {
         "body": {
-          "reasoningEffort": "max"
+          "reasoningEffort": "medium"
         }
       },
       "system": "{file:./prompts/refactor.txt}",
@@ -588,10 +588,10 @@
       ]
     },
     "test-writer": {
-      "model": "opencode-go/deepseek-v4.1-flash#max",
+      "model": "opencode-go/deepseek-v4.1-flash#medium",
       "request": {
         "body": {
-          "reasoningEffort": "max"
+          "reasoningEffort": "medium"
         }
       },
       "system": "{file:./prompts/test_writer.txt}",
@@ -632,10 +632,10 @@
       ]
     },
     "docs-writer": {
-      "model": "opencode-go/deepseek-v4.1-flash#max",
+      "model": "opencode-go/deepseek-v4.1-flash#medium",
       "request": {
         "body": {
-          "reasoningEffort": "max"
+          "reasoningEffort": "medium"
         }
       },
       "system": "{file:./prompts/docs_writer.txt}",
@@ -671,7 +671,7 @@
       ]
     },
     "git-specialist": {
-      "model": "opencode-go/deepseek-v4.1-flash#max",
+      "model": "opencode-go/deepseek-v4.1-flash#medium",
       "system": "{file:./prompts/git.txt}",
       "description": "Git operations expert - commits, rebases, history surgery",
       "mode": "subagent",
@@ -705,10 +705,10 @@
       ]
     },
     "performance-optimizer": {
-      "model": "opencode-go/deepseek-v4.1-flash#max",
+      "model": "opencode-go/deepseek-v4.1-flash#medium",
       "request": {
         "body": {
-          "reasoningEffort": "max"
+          "reasoningEffort": "medium"
         }
       },
       "system": "{file:./prompts/performance.txt}",
@@ -749,10 +749,10 @@
       ]
     },
     "security-auditor": {
-      "model": "opencode-go/deepseek-v4.1-flash#max",
+      "model": "opencode-go/deepseek-v4.1-flash#medium",
       "request": {
         "body": {
-          "reasoningEffort": "max"
+          "reasoningEffort": "medium"
         }
       },
       "system": "{file:./prompts/security.txt}",
@@ -788,10 +788,10 @@
       ]
     },
     "ai-engineer": {
-      "model": "opencode-go/deepseek-v4.1-flash#max",
+      "model": "opencode-go/deepseek-v4.1-flash#medium",
       "request": {
         "body": {
-          "reasoningEffort": "max"
+          "reasoningEffort": "medium"
         }
       },
       "system": "{file:./prompts/ai_engineer.txt}",
@@ -832,10 +832,10 @@
       ]
     },
     "devops-engineer": {
-      "model": "opencode-go/deepseek-v4.1-flash#max",
+      "model": "opencode-go/deepseek-v4.1-flash#medium",
       "request": {
         "body": {
-          "reasoningEffort": "max"
+          "reasoningEffort": "medium"
         }
       },
       "system": "{file:./prompts/devops.txt}",
@@ -876,7 +876,7 @@
       ]
     },
     "general": {
-      "model": "opencode-go/deepseek-v4.1-flash#max",
+      "model": "opencode-go/deepseek-v4.1-flash#medium",
       "mode": "subagent"
     }
   },
