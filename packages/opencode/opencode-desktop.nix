@@ -1,6 +1,6 @@
 # OpenCode Desktop — the Electron GUI, built from the same vendored upstream
 # source tree as the CLI (packages/opencode/opencode-v2.nix). Ported from
-# upstream's nix/desktop.nix (tag v2.2.6) with kebun adaptations:
+# upstream's nix/desktop.nix (tag v2.2.6, re-checked against v2.4.1) with kebun adaptations:
 #
 # - The bundled sidecar CLI is the vendored opencode derivation (its Nix
 #   wrapper), so the app runs the exact version the managed config targets and
@@ -98,7 +98,7 @@ in
                          'console.warn(`Warning: This script requires bun@''${expectedBunVersionRange}'
 
         # The desktop auto-updater would download and run an upstream binary
-        # that is not patched for NixOS. Disable it at source. v2.2.6 keeps
+        # that is not patched for NixOS. Disable it at source. v2.4.1 keeps
         # the updater in the gui-plugins package; `enabled` is the predicate
         # that gates the electron-updater import and every check/install
         # action, so forcing it false takes upstream's own opt-out path.
@@ -112,11 +112,18 @@ in
       + lib.optionalString stdenvNoCC.hostPlatform.isLinux ''
         substituteInPlace \
           packages/desktop/src/main/windows/appearance.ts \
+          packages/desktop/src/main/windows/early.ts \
           packages/desktop/src/main/service/desktop-cli.ts \
           packages/desktop/src/main/service/sidecar-probe.ts \
           --replace-fail "process.resourcesPath" "'$out/opt/opencode-desktop/resources'"
+        # Since v2.4 the file has two `: undefined` arms; only the trailing
+        # non-local channel fallback of `file` is the discovery path.
         substituteInPlace packages/desktop/src/main/service/background-service.ts \
-        --replace-fail ': undefined' ': ${channelRegistrationFile}'
+          --replace-fail '"service-local.json",
+                )
+              : undefined' '"service-local.json",
+                )
+              : ${channelRegistrationFile}'
         substituteInPlace packages/desktop/src/main/service/sidecar-probe.ts \
           --replace-fail 'Service.discover({ version })' 'Service.discover({ version, file: ${channelRegistrationFile} })'
       '';
