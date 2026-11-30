@@ -96,6 +96,7 @@ in {
       typora
 
       # Communication
+      discord
       signal-desktop
       slack
       telegram-desktop
