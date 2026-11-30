@@ -59,5 +59,13 @@
       url = "github:RizRiyz/luvus/v0.14.3";
       inputs.nixpkgs.follows = "nixpkgs";
     };
+
+    # Rex terminal multiplexer, prebuilt (unfree; the flake allows only rex).
+    # The channel URL redirects to an immutable per-release tarball, which is
+    # what flake.lock records; move forward with `nix flake update rex`.
+    rex = {
+      url = "https://pkgs.superlogical.com/rex/nix/snapshot.tar.gz";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
   };
 }

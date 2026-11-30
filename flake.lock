@@ -557,6 +557,23 @@
         "type": "github"
       }
     },
+    "rex": {
+      "inputs": {
+        "nixpkgs": [
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1796042451,
+        "narHash": "sha256-NTKKpl4KVt7aMhoYfwEhIekrWmJGNPlzf1+CR5GiqHo=",
+        "type": "tarball",
+        "url": "https://pkgs.superlogical.com/rex/nix/snapshot/0.1.0-snapshot.2755.tar.gz"
+      },
+      "original": {
+        "type": "tarball",
+        "url": "https://pkgs.superlogical.com/rex/nix/snapshot.tar.gz"
+      }
+    },
     "root": {
       "inputs": {
         "den": "den",
@@ -567,6 +584,7 @@
         "luvus": "luvus",
         "nix-index-database": "nix-index-database",
         "nixpkgs": "nixpkgs_2",
+        "rex": "rex",
         "sops-nix": "sops-nix"
       }
     },

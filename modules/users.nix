@@ -82,6 +82,10 @@
         ../home/features/webapps.nix
         ../home/features/sleep-lock.nix
         ../home/features/tailscale-receive.nix
+        # Imported here, not in home/features/rex.nix: `inputs` is only a
+        # _module.arg inside home modules, and using it in `imports` recurses.
+        inputs.rex.homeManagerModules.default
+        ../home/features/rex.nix
       ];
       _module.args.username = lib.mkForce "ivokun";
       _module.args.system = lib.mkForce "x86_64-linux";
