@@ -64,9 +64,11 @@ in
     # Keep the app-owned config outside HM's managed file tree. Mutations run
     # after writeBoundary; `run` makes dry runs safe, and malformed configs
     # warn without blocking unrelated activation steps.
-    home.activation.claudeDesktopMcp = lib.hm.dag.entryAfter ["writeBoundary"] ''
-      if ! run ${pkgs.python3}/bin/python3 ${../../packages/claude-desktop/merge-mcp-config.py} ${lib.escapeShellArg "${config.xdg.configHome}/Claude/claude_desktop_config.json"} ${desktopMcpConfig}; then
-        warnEcho "Claude Desktop MCP configuration was not updated; quit the app, fix the reported configuration issue, and rebuild."
+    # One merge per profile dir: the default Claude/ plus the extra profiles
+    # from claude-desktop-profiles.nix (keep the two lists in sync).
+    home.activation.claudeDesktopMcp = lib.hm.dag.entryAfter ["writeBoundary"] (lib.concatMapStrings (dir: ''
+      if ! run ${pkgs.python3}/bin/python3 ${../../packages/claude-desktop/merge-mcp-config.py} ${lib.escapeShellArg "${config.xdg.configHome}/${dir}/claude_desktop_config.json"} ${desktopMcpConfig}; then
+        warnEcho "Claude Desktop MCP configuration (${dir}) was not updated; quit the app, fix the reported configuration issue, and rebuild."
       fi
-    '';
+    '') ["Claude" "Claude-work"]);
   }
