@@ -7,8 +7,9 @@ local plugins = {
     opts = function(_, opts)
       -- opts is the opts accumulated so far (LazyVim upstream seeds
       -- ensure_installed with { stylua, shfmt }). Add this spec's tools and
-      -- drop the ones owned by Nix (programs.neovim.extraPackages): Mason's
-      -- audited LuaLS/StyLua binaries need an ELF loader absent on NixOS.
+      -- drop the ones owned by Nix (programs.neovim.extraPackages, plus the
+      -- libfenix toolchain's rust-analyzer): Mason's audited LuaLS/StyLua
+      -- binaries need an ELF loader absent on NixOS.
       opts.ensure_installed = opts.ensure_installed or {}
       local extra = {
         -- web dev stuff

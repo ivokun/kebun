@@ -53,6 +53,16 @@
       inputs.nixpkgs.follows = "nixpkgs";
     };
 
+    # Rust toolchains whose `cargo` is cargo (libnix): every build is a Nix
+    # derivation, so undeclared system dependencies fail instead of silently
+    # working and artifacts land in /nix/store. A temporary fork until the
+    # backend merges into fenix/cargo; x86_64-linux only, and the toolchains
+    # are prebuilt downloads (nothing is compiled here).
+    libfenix = {
+      url = "github:nixcloud/libfenix";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
+
     # Mission control for AI coding agents. Pin release tags deliberately;
     # home/common.nix installs the package for every managed host.
     luvus = {

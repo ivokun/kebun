@@ -338,6 +338,15 @@ in {
     };
   };
 
+  # ─── PATH ───
+  # `go install` writes binaries to $GOPATH/bin (default ~/go/bin), which is
+  # not on the NixOS profile PATH. HM renders sessionPath into the shell
+  # environment via hm-session-vars, so installed tools resolve in fish and
+  # login shells without a hand-maintained PATH line.
+  home.sessionPath = [
+    "$HOME/go/bin"
+  ];
+
   # ─── Home Manager itself ───
   programs.home-manager.enable = true;
 }

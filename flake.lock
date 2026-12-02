@@ -464,6 +464,26 @@
         "type": "github"
       }
     },
+    "libfenix": {
+      "inputs": {
+        "nixpkgs": [
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1795561658,
+        "narHash": "sha256-Ecns2/3xguR76KiFDBilpTzhMe/iwbZe3cY/6/HCrnw=",
+        "owner": "nixcloud",
+        "repo": "libfenix",
+        "rev": "e257750f9069bf3dd83ff591d55fdc6e706676ab",
+        "type": "github"
+      },
+      "original": {
+        "owner": "nixcloud",
+        "repo": "libfenix",
+        "type": "github"
+      }
+    },
     "luvus": {
       "inputs": {
         "flake-utils": "flake-utils",
@@ -581,6 +601,7 @@
         "gen-schema": "gen-schema",
         "home-manager": "home-manager",
         "hyprland": "hyprland",
+        "libfenix": "libfenix",
         "luvus": "luvus",
         "nix-index-database": "nix-index-database",
         "nixpkgs": "nixpkgs_2",

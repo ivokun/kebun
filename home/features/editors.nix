@@ -50,7 +50,9 @@ in {
     # require a conventional Linux ELF loader that is absent on NixOS.
     # lspconfig.lua marks the native LSPs mason=false; plugins.lua filters
     # the native tools and appends Mason's PATH so retained installs cannot
-    # shadow these Nix packages.
+    # shadow these Nix packages. rust-analyzer is not here: it ships in the
+    # system libfenix toolchain (modules/aspects/dev.nix) so it matches the
+    # compiler exactly.
     # yarn + nodejs feed markdown-preview.nvim's `cd app && yarn install`
     # build hook. Scoped to the nvim wrapper PATH — no globals, no nix-ld.
     # shellcheck/shfmt back nvim-lint (sh) and conform (sh) — neither is
@@ -58,7 +60,6 @@ in {
     extraPackages = with pkgs; [
       lua-language-server
       stylua
-      rust-analyzer
       shellcheck
       shfmt
       yarn
