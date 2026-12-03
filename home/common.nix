@@ -39,6 +39,8 @@
     inherit omarchy;
     claude-code = claudeCode;
   };
+  # Backported from nixpkgs master; the pinned nixpkgs predates the package.
+  kirocrew = pkgs.callPackage ../packages/kirocrew {};
 in {
   nixpkgs.config.allowUnfree = true;
 
@@ -90,6 +92,9 @@ in {
       # Security
       bitwarden-desktop
       age
+      # openssl CLI — certificates and signed-manifest verification for
+      # installers that expect it on PATH.
+      openssl
 
       # Productivity
       obsidian
@@ -133,6 +138,9 @@ in {
       inputs.luvus.packages.${system}.default
       # Official Linux beta repackaged from Anthropic's .deb (packages/claude-desktop)
       (pkgs.callPackage ../packages/claude-desktop {})
+      # Kiro Crew: gateway/workspace only — it drives the harness on PATH
+      # (OpenCode above/below, or Claude Code); no engine is bundled.
+      kirocrew
 
       # System info
       inxi
@@ -342,9 +350,11 @@ in {
   # `go install` writes binaries to $GOPATH/bin (default ~/go/bin), which is
   # not on the NixOS profile PATH. HM renders sessionPath into the shell
   # environment via hm-session-vars, so installed tools resolve in fish and
-  # login shells without a hand-maintained PATH line.
+  # login shells without a hand-maintained PATH line. ~/.local/bin is the XDG
+  # location user-owned installers link launchers into.
   home.sessionPath = [
     "$HOME/go/bin"
+    "$HOME/.local/bin"
   ];
 
   # ─── Home Manager itself ───
