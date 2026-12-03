@@ -82,6 +82,7 @@
         ../home/features/webapps.nix
         ../home/features/sleep-lock.nix
         ../home/features/tailscale-receive.nix
+        ../home/features/luvus.nix
         # Imported here, not in home/features/rex.nix: `inputs` is only a
         # _module.arg inside home modules, and using it in `imports` recurses.
         inputs.rex.homeManagerModules.default
