@@ -92,7 +92,15 @@ in {
     # picks exit nodes as that user. Upstream's install-service script sets
     # this imperatively; here it is re-applied on every boot. Single-user
     # hosts, so the first (only) declared user is the operator.
-    extraSetFlags = ["--operator=${builtins.head hostUserNames}"];
+    #
+    # Keep the LAN reachable while an exit node is selected: the NAS
+    # (/mnt/tubeinas) and the LAN DNS resolvers live on 192.168.100.0/24,
+    # and without this an exit node black-holes them. Re-applied on every
+    # boot, so a widget- or CLI-side change does not stick across reboots.
+    extraSetFlags = [
+      "--operator=${builtins.head hostUserNames}"
+      "--exit-node-allow-lan-access=true"
+    ];
   };
 
   # On-demand WireGuard tunnel into 10.42.0.0/16 (split tunnel: only that
