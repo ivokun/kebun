@@ -391,22 +391,24 @@ in {
   # ─── Cycle Monitor Scaling ───
   cycle-monitor-scaling = pkgs.writeShellScriptBin "cycle-monitor-scaling" ''
     set -euo pipefail
-    MONITOR=$(${hyprland}/bin/hyprctl monitors -j | ${pkgs.jq}/bin/jq -r '.[] | select(.focused) | .name')
-    CURRENT=$(${hyprland}/bin/hyprctl monitors -j | ${pkgs.jq}/bin/jq -r '.[] | select(.focused) | .scale')
-    CURRENT=$(printf "%.2f" "$CURRENT")
+    # Same path as the shell's Display panel scale buttons: the (kebun-patched)
+    # omarchy verb snaps to a clean scale for the current mode, keeps mode and
+    # refresh, and re-stacks via monitor-restack (kebun.host.monitorStack).
+    # `hyprctl keyword monitor` reset the mode to "preferred" (60 Hz) and the
+    # position to "auto", and is rejected by Hyprland's Lua config parser anyway.
+    focused=$(${hyprland}/bin/hyprctl monitors -j | ${pkgs.jq}/bin/jq -c '.[] | select(.focused)')
+    MONITOR=$(${pkgs.jq}/bin/jq -r '.name' <<<"$focused")
+    CURRENT=$(${pkgs.jq}/bin/jq -r '.scale' <<<"$focused")
+    # 1 → 1.25 → 1.6 → 2 → 1, matching the panel's presets.
+    NEXT=$(${pkgs.gawk}/bin/awk -v c="$CURRENT" 'BEGIN {
+      n = split("1 1.25 1.6 2", s, " ")
+      for (i = 1; i <= n; i++) if (s[i] > c + 0.01) { print s[i]; exit }
+      print 1
+    }')
 
-    if [ "$CURRENT" = "1.00" ]; then
-      NEXT="1.25"
-    elif [ "$CURRENT" = "1.25" ]; then
-      NEXT="1.50"
-    elif [ "$CURRENT" = "1.50" ]; then
-      NEXT="2.00"
-    else
-      NEXT="1.00"
-    fi
-
-    ${hyprland}/bin/hyprctl keyword monitor "$MONITOR,preferred,auto,$NEXT"
-    omarchy-notification-send "Monitor Scale" "$MONITOR → $NEXT"
+    omarchy-hyprland-monitor-scaling "$NEXT"
+    APPLIED=$(${hyprland}/bin/hyprctl monitors -j | ${pkgs.jq}/bin/jq -r --arg m "$MONITOR" '.[] | select(.name == $m) | .scale')
+    omarchy-notification-send "Monitor Scale" "$MONITOR → $APPLIED"
   '';
 
   # ─── File Manager (current directory) ───

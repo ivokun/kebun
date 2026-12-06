@@ -75,6 +75,43 @@
     export HYPRLAND_CONFIG="''${XDG_CONFIG_HOME:-$HOME/.config}/hypr/hyprmon-entry.lua"
     exec ${pkgs.hyprmon}/bin/hyprmon "$@"
   '';
+
+  # Runtime half of kebun.host.monitorStack. Live monitor changes — the
+  # shell's Display panel scale buttons and display toggles, SUPER+/ — set
+  # position = "auto", which drops a stacked layout into a side-by-side row.
+  # The (patched) shell calls this afterwards: it re-places the enabled outputs
+  # named in the stack top to bottom, horizontally centred, from their *current*
+  # logical sizes, so any scale keeps them stacked. Mode, refresh and scale are
+  # left as they are; outputs outside the stack are untouched. A host without
+  # a stack makes it a no-op. Runtime only — a reload or re-login returns to
+  # monitors.lua.
+  monitorStack = osConfig.kebun.host.monitorStack or [];
+  monitorRestack = pkgs.writeShellScriptBin "monitor-restack" ''
+    set -euo pipefail
+    stack=${lib.escapeShellArg (builtins.toJSON monitorStack)}
+    [ "$stack" = "[]" ] && exit 0
+
+    lua=$(${hyprland}/bin/hyprctl monitors -j | ${pkgs.jq}/bin/jq -r --argjson stack "$stack" '
+      def matches($sel):
+        if ($sel | startswith("desc:")) then .description == ($sel | ltrimstr("desc:"))
+        else .name == $sel end;
+      def lsize:
+        ((.width / .scale) | round) as $w | ((.height / .scale) | round) as $h
+        | if (.transform % 2) == 1 then {w: $h, h: $w} else {w: $w, h: $h} end;
+      . as $mons
+      | [$stack[] as $sel | $mons[] | select(matches($sel))]
+      | reduce .[] as $m ([]; if any(.[]; .name == $m.name) then . else . + [$m] end)
+      | map(. + {l: lsize})
+      | (map(.l.w) | max // 0) as $width
+      | reduce .[] as $m ({y: 0, out: []};
+          .out += [$m + {px: ((($width - $m.l.w) / 2) | floor), py: .y}]
+          | .y += $m.l.h)
+      | .out[]
+      | "hl.monitor({ output = \(.name | tojson), mode = \("\(.width)x\(.height)@\(.refreshRate)" | tojson), position = \("\(.px)x\(.py)" | tojson), scale = \(.scale) })"
+    ')
+    [ -n "$lua" ] || exit 0
+    ${hyprland}/bin/hyprctl eval "$lua" >/dev/null
+  '';
 in {
   # ─── Hyprland — Lua layer (ADR-0007 Stage 3) ───
   #
@@ -119,11 +156,13 @@ in {
   # - hyprsunset is the nightlight binary — the shell's
   #   omarchy-toggle-nightlight verb drives it via `hyprctl hyprsunset temperature`
   # - hyprmon is the monitor layout/profile TUI (wrapped above)
+  # - monitor-restack keeps kebun.host.monitorStack after live changes (above)
   home.packages = [
     hyprland
     pkgs.pavucontrol
     pkgs.hyprsunset
     hyprmon
+    monitorRestack
   ];
 
   # ─── Lua layer entry ───

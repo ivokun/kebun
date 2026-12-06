@@ -204,6 +204,12 @@
       hl.monitor({ output = "desc:LG Electronics LG ULTRAFINE 310NTRL2M142", mode = "3840x2160@60", position = "80x0", scale = 1.6 })
       hl.monitor({ output = "desc:Lenovo Group Limited P27Q-40 V90FTL8P", mode = "2560x1440@120", position = "0x1350", scale = 1 })
     '';
+    # Same pair, top to bottom: live scale/toggle changes from the shell's
+    # Display panel re-stack them (monitor-restack) instead of going "auto".
+    monitorStack = [
+      "desc:LG Electronics LG ULTRAFINE 310NTRL2M142"
+      "desc:Lenovo Group Limited P27Q-40 V90FTL8P"
+    ];
   };
 
   system.stateVersion = "25.05";

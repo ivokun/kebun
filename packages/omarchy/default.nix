@@ -241,6 +241,13 @@ in
     # uwsm-app fails with `Command not found: ""`. This also breaks the agents
     # panel's private-window sign-in flow (omarchy agent account add).
     patch -d $out -p1 < ${./patches/browser-xdg-desktop-lookup.patch}
+    # Live monitor changes from the Display panel (scale buttons, display
+    # toggles) call kebun's monitor-restack so a host's stacked layout
+    # (kebun.host.monitorStack) survives them, and the scaling verb no longer
+    # sed -i's ~/.config/hypr/monitors.lua — that is a Home Manager store link,
+    # and the in-place edit replaced it with a stray file that blocks the next
+    # switch.
+    patch -d $out -p1 < ${./patches/monitor-stack-runtime.patch}
 
     # Wrap the entry scripts so their external commands resolve from the
     # closure, including repo-internal callees via $out/bin.

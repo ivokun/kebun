@@ -1,0 +1,41 @@
+--- a/bin/omarchy-hyprland-monitor-scaling
++++ b/bin/omarchy-hyprland-monitor-scaling
+@@ -97,18 +97,13 @@
+   hyprctl eval "hl.monitor({ output = \"$active_monitor\", mode = \"${width}x${height}@${refresh_rate}\", position = \"auto\", scale = $new_scale })" >/dev/null
+   audit_scale_change "$requested" "$active_monitor" "$current_scale" "$new_scale"
+ 
+-  # Persist to monitors.lua if the user still has Omarchy's generic catch-all
+-  # defaults, so the scale survives reboots.
+-  if [[ -f $monitor_lua ]] && grep -q '^local omarchy_monitor_scale = ' "$monitor_lua"; then
+-    sed -i -E \
+-      -e "s|^local omarchy_monitor_scale = .*|local omarchy_monitor_scale = ${new_scale}|" \
+-      -e "s|^local omarchy_gdk_scale = .*|local omarchy_gdk_scale = ${new_gdk_scale}|" \
+-      "$monitor_lua"
+-  elif [[ -f $monitor_lua ]] && grep -Eq '^hl\.monitor\(\{ output = "", mode = "preferred", position = "auto", scale = ("auto"|[0-9.]+) \}\)' "$monitor_lua"; then
+-    sed -i -E \
+-      -e "s|^(hl\.monitor\(\{ output = \"\", mode = \"preferred\", position = \"auto\", scale = )([^ ]+)( \}\))|\\1${new_scale}\\3|" \
+-      -e 's|^hl\.env\("GDK_SCALE", ".*"\)|hl.env("GDK_SCALE", "'"$new_gdk_scale"'")|' \
+-      "$monitor_lua"
++  # Kebun: keep a host's stacked layout (kebun.host.monitorStack) — the eval
++  # above re-places the monitor "auto", which breaks the stack. Upstream then
++  # persisted the scale by sed -i'ing monitors.lua; kebun's monitors.lua is a
++  # Home Manager link into the store (the sed replaced it with a stray file),
++  # so the change stays runtime-only and the host config remains the default.
++  if command -v monitor-restack >/dev/null 2>&1; then
++    monitor-restack || true
+   fi
+ }
+ 
+--- a/shell/plugins/panels/monitor/Panel.qml
++++ b/shell/plugins/panels/monitor/Panel.qml
+@@ -308,7 +308,9 @@
+     var expr = enabled
+       ? 'hl.monitor({ output = ' + output + ', disabled = true })'
+       : 'hl.monitor({ output = ' + output + ', disabled = false, mode = "preferred", position = "auto", scale = "auto" })'
+-    actionProc.command = ["hyprctl", "eval", expr]
++    // Kebun: re-stack afterwards (kebun.host.monitorStack); a re-enabled
++    // output comes back at position "auto" otherwise.
++    actionProc.command = ["bash", "-c", 'hyprctl eval "$1" && { command -v monitor-restack >/dev/null 2>&1 && monitor-restack || true; }', "kebun-toggle-display", expr]
+     if (!actionProc.running) actionProc.running = true
+   }
+ 

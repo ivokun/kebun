@@ -95,6 +95,19 @@ in {
             leaves this empty gets kebun's single-preferred-output fallback.
           '';
         };
+        monitorStack = lib.mkOption {
+          type = lib.types.listOf lib.types.nonEmptyStr;
+          default = [];
+          example = ["desc:LG Electronics LG ULTRAFINE 310NTRL2M142" "DP-1"];
+          description = ''
+            Outputs kept vertically stacked, top to bottom, when monitors
+            change at runtime (shell Display panel scale/toggle, SUPER+/).
+            Entries are `desc:<EDID description>` or a connector name.
+            `monitor-restack` re-centres them from their live logical sizes;
+            monitorsLua still sets the start-up layout, which should agree.
+            Empty means live changes keep Hyprland's auto placement.
+          '';
+        };
         memoryAccountId = lib.mkOption {
           type = lib.types.strMatching "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
           default = "6f67358f-8bbf-48d1-a48f-ec40c3c3fd8d";
