@@ -138,6 +138,8 @@ in {
       inputs.luvus.packages.${system}.default
       # Official Linux beta repackaged from Anthropic's .deb (packages/claude-desktop)
       (pkgs.callPackage ../packages/claude-desktop {})
+      # Amp desktop app, repackaged from Amp's .deb (packages/amp-desktop)
+      (pkgs.callPackage ../packages/amp-desktop {})
       # Kiro Crew: gateway/workspace only — it drives the harness on PATH
       # (OpenCode above/below, or Claude Code); no engine is bundled.
       kirocrew
