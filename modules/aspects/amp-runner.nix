@@ -1,4 +1,7 @@
 # Amp runner — a headless Amp instance serving this machine's dev repos.
+# Shared by every host (den.aspects.amp-runner); the runner ID is the host's
+# networking.hostName, so each machine shows up under its own name (ume,
+# sakura) in ampcode.com's location picker.
 #
 # `amp --no-tui` is runner mode: it waits for threads started remotely (on
 # ampcode.com or another client) and runs them here. --discover-dirs serves
@@ -35,6 +38,7 @@
   # From the user declaration, not a hardcoded path or hostname conditional.
   home = config.users.users.ivokun.home;
   devDir = "${home}/Documents/dev";
+  runnerId = config.networking.hostName;
 
   # Store packages on the runner's PATH — a superset of the stock service
   # PATH the module system would append (coreutils, findutils, gnugrep,
@@ -73,7 +77,7 @@ in {
   environment.systemPackages = [amp];
 
   systemd.services.amp-runner = {
-    description = "Amp runner — serves ivokun's git repos under Documents/dev";
+    description = "Amp runner (${runnerId}) — serves ivokun's git repos under Documents/dev";
     wantedBy = ["multi-user.target"];
     wants = ["network-online.target"];
     after = ["network-online.target"];
@@ -93,7 +97,7 @@ in {
       User = "ivokun";
       Group = "users";
       WorkingDirectory = devDir;
-      ExecStart = "${lib.getExe amp} --no-tui --runner-id ume --discover-dirs --no-serve-cwd --remote-control-terminal";
+      ExecStart = "${lib.getExe amp} --no-tui --runner-id ${runnerId} --discover-dirs --no-serve-cwd --remote-control-terminal";
       Restart = "always";
       RestartSec = "30s";
     };

@@ -18,6 +18,7 @@
     den.aspects.printing
     den.aspects.snapper
     den.aspects.shell-entry
+    den.aspects.amp-runner
   ];
 in {
   # ─── Shared host aspects ───
@@ -30,6 +31,7 @@ in {
   den.aspects.networking.nixos.imports = [./aspects/networking.nix];
   den.aspects.printing.nixos.imports = [./aspects/printing.nix];
   den.aspects.snapper.nixos.imports = [./aspects/snapper.nix];
+  den.aspects.amp-runner.nixos.imports = [./aspects/amp-runner.nix];
 
   # Host-free shell settings from the former hosts/common/users.nix.
   den.aspects.shell-entry.nixos = {

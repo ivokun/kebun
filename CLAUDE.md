@@ -57,7 +57,7 @@ plain-text pipeline summary for LLMs via `nix run .#graph`.
 
 The graph: two NixOS hosts — `host:sakura` and `host:ume` — each with a
 nested `user:ivokun` (homeManager). The host aspects (`host-base`, `core`,
-`desktop`, `dev`, `networking`, `printing`, `snapper`, `shell-entry`, and
+`desktop`, `dev`, `networking`, `printing`, `snapper`, `shell-entry`, `amp-runner`, and
 `hostname`) mount via `includes`; the glue that bridges the two scopes is
 `host-to-users` (policy resolve), `hm-user-detect` (battery), and
 `os-to-host` (os-class forward). Host variance flows through the typed
@@ -70,7 +70,7 @@ nested `user:ivokun` (homeManager). The host aspects (`host-base`, `core`,
 
 - `modules/den.nix` — Den flake-module entrypoint and formatter.
 - `modules/aspects.nix` — host aspects (`core`, `desktop`, `dev`,
-  `networking`, `printing`, `snapper`, `shell-entry` from
+  `networking`, `printing`, `snapper`, `shell-entry`, `amp-runner` from
   `modules/aspects/*.nix`), the reusable `host-base` aspect (hostname
   battery, `_module.args.inputs`, HM defaults, the shared overlays, and the
   `kebun.host` capability options), the `sakura`/`ume` host aspects

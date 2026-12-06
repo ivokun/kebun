@@ -113,7 +113,7 @@ and `systemctl status ensure-printers`.
 - [ADR-0017 — Multi-host modeling](docs/adr/0017-model-multiple-hosts-with-host-owned-hardware.md)
 - [INSTALL.md](INSTALL.md) — full install guide (LUKS + BTRFS + flakes), sakura-specific
 - [INSTALL-UME.md](INSTALL-UME.md) — ume migration runbook (executed 2026-10-15; post-install disk facts)
-- [docs/amp-runner.md](docs/amp-runner.md) — permanent Amp runner on ume (system service, first login, updates)
+- [docs/amp-runner.md](docs/amp-runner.md) — permanent Amp runners on ume and sakura (system service, first login, updates)
 - [CLAUDE.md](CLAUDE.md) — agent-facing conventions and gotchas (AGENTS.md symlinks to it)
 - Graph packages: `diagrams-mermaid` (raw .mmd), `graph` (text summary for LLMs), `update-readme` (regen README section)
 - `docs/omarchy/` — upstream Omarchy research briefs
@@ -128,6 +128,7 @@ and `systemctl status ensure-printers`.
 ```mermaid
 graph TD
   aspects([aspects]):::root
+  amp_runner[/"amp-runner · shared"\]:::amp_runner_c
   core[/"core · shared"\]:::core_c
   desktop[/"desktop · shared"\]:::desktop_c
   dev[/"dev · shared"\]:::dev_c
@@ -153,6 +154,7 @@ graph TD
   sakura --> printing
   sakura --> snapper
   sakura --> shell_entry
+  sakura --> amp_runner
   ume --> host_base
   ume --> core
   ume --> desktop
@@ -161,8 +163,10 @@ graph TD
   ume --> printing
   ume --> snapper
   ume --> shell_entry
+  ume --> amp_runner
 
   classDef root fill:#907aa9,stroke:#907aa9,color:#1f1d2e,font-weight:bold
+  classDef amp_runner_c fill:#ea9d34,stroke:#ea9d34,color:#1f1d2e,stroke-width:2px
   classDef core_c fill:#ea9d34,stroke:#ea9d34,color:#1f1d2e,stroke-width:2px
   classDef desktop_c fill:#ea9d34,stroke:#ea9d34,color:#1f1d2e,stroke-width:2px
   classDef dev_c fill:#ea9d34,stroke:#ea9d34,color:#1f1d2e,stroke-width:2px
@@ -207,6 +211,7 @@ graph LR
   user --> user__resolve_user_
   end
   subgraph ctx_host_sakura["host: sakura"]
+  amp_runner["amp-runner"]:::amp_runner_c
   core["core"]:::core_c
   default_host_sakura["default"]:::default_host_sakura_c
   desktop["desktop"]:::desktop_c
@@ -238,6 +243,7 @@ graph LR
   host_base --> den__batteries__hostname
   insecure_predicate --> insecure_predicate__os
   insecure_predicate --> insecure_predicate__user
+  sakura --> amp_runner
   sakura --> core
   sakura --> desktop
   sakura --> dev
@@ -253,6 +259,7 @@ graph LR
 
   classDef root fill:#907aa9,stroke:#907aa9,color:#1f1d2e,font-weight:bold
   classDef c_policy_hm_user_detect__0__c fill:#a9333e,stroke:#a9333e,color:#1f1d2e,stroke-dasharray: 3 3,stroke-width:1px
+  classDef amp_runner_c fill:#907aa9,stroke:#907aa9,color:#1f1d2e,stroke-width:3px
   classDef core_c fill:#d685af,stroke:#d685af,color:#1f1d2e,stroke-width:3px
   classDef default_host_sakura_c fill:#907aa9,stroke:#907aa9,color:#1f1d2e,stroke-width:3px
   classDef default_user_ivokun_c fill:#a9333e,stroke:#a9333e,color:#1f1d2e,stroke-width:3px
@@ -320,6 +327,7 @@ graph LR
   user --> user__resolve_user_
   end
   subgraph ctx_host_ume["host: ume"]
+  amp_runner["amp-runner"]:::amp_runner_c
   core["core"]:::core_c
   default_host_ume["default"]:::default_host_ume_c
   desktop["desktop"]:::desktop_c
@@ -351,6 +359,7 @@ graph LR
   host_base --> den__batteries__hostname
   insecure_predicate --> insecure_predicate__os
   insecure_predicate --> insecure_predicate__user
+  ume --> amp_runner
   ume --> core
   ume --> desktop
   ume --> dev
@@ -366,6 +375,7 @@ graph LR
 
   classDef root fill:#907aa9,stroke:#907aa9,color:#1f1d2e,font-weight:bold
   classDef c_policy_hm_user_detect__0__c fill:#a9333e,stroke:#a9333e,color:#1f1d2e,stroke-dasharray: 3 3,stroke-width:1px
+  classDef amp_runner_c fill:#907aa9,stroke:#907aa9,color:#1f1d2e,stroke-width:3px
   classDef core_c fill:#d685af,stroke:#d685af,color:#1f1d2e,stroke-width:3px
   classDef default_user_ivokun_c fill:#a9333e,stroke:#a9333e,color:#1f1d2e,stroke-width:3px
   classDef default_host_ume_c fill:#907aa9,stroke:#907aa9,color:#1f1d2e,stroke-width:3px
@@ -502,6 +512,7 @@ style ctx_user_ivokun fill:#fffaf3,stroke:#9893a5,stroke-width:2px
 ```mermaid
 graph TD
   aspects([aspects]):::root
+  amp_runner[/"amp-runner · shared"\]:::amp_runner_c
   core[/"core · shared"\]:::core_c
   desktop[/"desktop · shared"\]:::desktop_c
   dev[/"dev · shared"\]:::dev_c
@@ -527,6 +538,7 @@ graph TD
   sakura --> printing
   sakura --> snapper
   sakura --> shell_entry
+  sakura --> amp_runner
   ume --> host_base
   ume --> core
   ume --> desktop
@@ -535,8 +547,10 @@ graph TD
   ume --> printing
   ume --> snapper
   ume --> shell_entry
+  ume --> amp_runner
 
   classDef root fill:#907aa9,stroke:#907aa9,color:#1f1d2e,font-weight:bold
+  classDef amp_runner_c fill:#ea9d34,stroke:#ea9d34,color:#1f1d2e,stroke-width:2px
   classDef core_c fill:#ea9d34,stroke:#ea9d34,color:#1f1d2e,stroke-width:2px
   classDef desktop_c fill:#ea9d34,stroke:#ea9d34,color:#1f1d2e,stroke-width:2px
   classDef dev_c fill:#ea9d34,stroke:#ea9d34,color:#1f1d2e,stroke-width:2px
