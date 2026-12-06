@@ -1,0 +1,97 @@
+#!/usr/bin/env bash
+# Orb setup for kebun (https://ampcode.com/docs/orbs).
+#
+# Orbs are Debian sandboxes, not NixOS hosts: they can evaluate, format, and
+# build closures/checks, but never switch a host. This installs single-user
+# Nix, enables flakes plus the same binary caches as modules/aspects/core.nix,
+# prefetches every flake input, and realises the formatter. Idempotent and
+# cheap on a warm (snapshotted) filesystem.
+#
+# Machine-wide changes (apt, /nix, ~/.config/nix, ~/.profile, Amp guidance)
+# are skipped on NixOS so running this on sakura/ume never touches real config.
+set -euo pipefail
+
+repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$repo_root"
+
+step() {
+  local name="$1"
+  shift
+  local start=$SECONDS
+  echo "==> $name"
+  "$@"
+  echo "    done in $((SECONDS - start))s"
+}
+
+on_nixos=false
+[[ -e /etc/NIXOS ]] && on_nixos=true
+
+install_apt_packages() {
+  local pkgs=(ca-certificates curl git xz-utils)
+  local missing=()
+  for p in "${pkgs[@]}"; do
+    dpkg -s "$p" >/dev/null 2>&1 || missing+=("$p")
+  done
+  if ((${#missing[@]})); then
+    sudo apt-get update -qq
+    sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "${missing[@]}"
+  else
+    echo "    already installed"
+  fi
+}
+
+install_nix() {
+  if [[ -x "$HOME/.nix-profile/bin/nix" ]]; then
+    echo "    already installed: $("$HOME/.nix-profile/bin/nix" --version)"
+    return
+  fi
+  # Pre-create /nix owned by this user so the single-user installer needs no
+  # sudo and no daemon (orbs do not run systemd).
+  sudo install -d -m 0755 -o "$(id -u)" -g "$(id -g)" /nix
+  curl --proto '=https' --tlsv1.2 -fsSL --compressed https://nixos.org/nix/install \
+    | sh -s -- --no-daemon --yes --no-modify-profile
+}
+
+configure_nix() {
+  mkdir -p "$HOME/.config/nix"
+  cat >"$HOME/.config/nix/nix.conf" <<'EOF'
+experimental-features = nix-command flakes
+extra-substituters = https://hyprland.cachix.org
+extra-trusted-public-keys = hyprland.cachix.org-1:a7pgxQMzO+MR5HsMYwJfn+BFMQjEnJPSIlWM+NLSo60=
+EOF
+  # Amp keeps PATH directories added by ~/.profile across snapshots.
+  local line='export PATH="$HOME/.nix-profile/bin:$PATH"'
+  grep -Fqx "$line" "$HOME/.profile" 2>/dev/null || printf '\n%s\n' "$line" >>"$HOME/.profile"
+}
+
+write_orb_guidance() {
+  mkdir -p "$HOME/.config/amp"
+  cat >"$HOME/.config/amp/AGENTS.md" <<'EOF'
+# kebun in an orb
+
+This orb is Debian with single-user Nix (flakes on), not a kebun host.
+Never run `nh os switch`, `nixos-rebuild switch`, or `fix-and-rebuild.sh` here.
+
+- Format: `nix fmt` (alejandra is prebuilt).
+- Evaluate/build a host closure: `nix build .#nixosConfigurations.<sakura|ume>.config.system.build.toplevel`
+  (large: multi-GB download plus local builds of custom packages; prefer
+  `nix eval .#nixosConfigurations.<host>.config.system.build.toplevel.drvPath` to type-check).
+- Memory app check: `nix build .#checks.x86_64-linux.kebun-memory`.
+- Flake inputs are prefetched; `nix flake update` changes flake.lock deliberately only.
+EOF
+}
+
+if ! $on_nixos; then
+  if command -v apt-get >/dev/null 2>&1; then
+    step "apt packages" install_apt_packages
+  fi
+  step "nix" install_nix
+  step "nix config" configure_nix
+  step "orb agent guidance" write_orb_guidance
+  export PATH="$HOME/.nix-profile/bin:$PATH"
+fi
+
+export NIX_CONFIG="experimental-features = nix-command flakes"
+prefetch_inputs() { nix flake archive --json >/dev/null; }
+step "prefetch flake inputs" prefetch_inputs
+step "realise formatter" nix build .#formatter.x86_64-linux --no-link
