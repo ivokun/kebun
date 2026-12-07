@@ -85,32 +85,153 @@
   # left as they are; outputs outside the stack are untouched. A host without
   # a stack makes it a no-op. Runtime only — a reload or re-login returns to
   # monitors.lua.
+  #
+  # `--include <rule-json>` (from monitor-enable) folds one output being
+  # enabled into the same pass: the rule's mode/scale/transform size it, it
+  # takes its stack slot, and every hl.monitor goes out in ONE hyprctl eval.
+  # Hyprland applies queued monitor rules together on the next frame and only
+  # then checks for overlaps, so the layout never passes through an
+  # overlapping state (enabling the LG at 80x0 while the restacked Lenovo
+  # still sat at 0x0 tripped the "monitor layout is set up incorrectly"
+  # notification).
   monitorStack = osConfig.kebun.host.monitorStack or [];
   monitorRestack = pkgs.writeShellScriptBin "monitor-restack" ''
     set -euo pipefail
+    include=null
+    if [ "''${1:-}" = --include ]; then
+      include=''${2:?usage: monitor-restack [--include <rule-json>]}
+    fi
     stack=${lib.escapeShellArg (builtins.toJSON monitorStack)}
-    [ "$stack" = "[]" ] && exit 0
+    [ "$stack" = "[]" ] && [ "$include" = null ] && exit 0
 
-    lua=$(${hyprland}/bin/hyprctl monitors -j | ${pkgs.jq}/bin/jq -r --argjson stack "$stack" '
+    lua=$(${hyprland}/bin/hyprctl monitors all -j | ${pkgs.jq}/bin/jq -r \
+      --argjson stack "$stack" --argjson inc "$include" '
+      def lua:
+        if type == "object" then
+          "{ " + (to_entries | sort_by(.key) | map("\(.key) = \(.value | lua)") | join(", ")) + " }"
+        elif type == "array" then "{ " + (map(lua) | join(", ")) + " }"
+        elif type == "string" then tojson
+        else tostring end;
       def matches($sel):
         if ($sel | startswith("desc:")) then .description == ($sel | ltrimstr("desc:"))
         else .name == $sel end;
+      # A monitor as it will be once the included rule is applied.
+      def apply($r):
+        .disabled = false
+        | if ($r.mode | type) == "string" and ($r.mode | test("^[0-9]+x[0-9]+")) then
+            ($r.mode | capture("^(?<w>[0-9]+)x(?<h>[0-9]+)(@(?<r>[0-9.]+))?")) as $c
+            | .width = ($c.w | tonumber) | .height = ($c.h | tonumber)
+            | if $c.r then .refreshRate = ($c.r | tonumber) else . end
+          else . end
+        | if ($r.scale | type) == "number" then .scale = $r.scale else . end
+        | if ($r.transform | type) == "number" then .transform = $r.transform else . end;
       def lsize:
         ((.width / .scale) | round) as $w | ((.height / .scale) | round) as $h
         | if (.transform % 2) == 1 then {w: $h, h: $w} else {w: $w, h: $h} end;
-      . as $mons
+      ($inc // {}) as $r
+      | [.[] | if .name == $r.output then apply($r) else . end | select(.disabled == false)] as $mons
       | [$stack[] as $sel | $mons[] | select(matches($sel))]
       | reduce .[] as $m ([]; if any(.[]; .name == $m.name) then . else . + [$m] end)
       | map(. + {l: lsize})
       | (map(.l.w) | max // 0) as $width
-      | reduce .[] as $m ({y: 0, out: []};
+      | (reduce .[] as $m ({y: 0, out: []};
           .out += [$m + {px: ((($width - $m.l.w) / 2) | floor), py: .y}]
-          | .y += $m.l.h)
-      | .out[]
-      | "hl.monitor({ output = \(.name | tojson), mode = \("\(.width)x\(.height)@\(.refreshRate)" | tojson), position = \("\(.px)x\(.py)" | tojson), scale = \(.scale) })"
+          | .y += $m.l.h) | .out) as $placed
+      | (if $inc != null and ($placed | any(.name == $r.output) | not)
+         then ["hl.monitor(\($r | lua))"] else [] end)
+        + [$placed[]
+           | if .name == $r.output then "hl.monitor(\($r + {position: "\(.px)x\(.py)"} | lua))"
+             else "hl.monitor({ output = \(.name | tojson), mode = \("\(.width)x\(.height)@\(.refreshRate)" | tojson), position = \("\(.px)x\(.py)" | tojson), scale = \(.scale) })"
+             end]
+      | .[]
     ')
     [ -n "$lua" ] || exit 0
     ${hyprland}/bin/hyprctl eval "$lua" >/dev/null
+  '';
+
+  # The host's monitor layout (kebun.host.monitorsLua), or the single
+  # preferred-output fallback. Rendered to ~/.config/hypr/monitors.lua below
+  # and read by monitor-enable, so both see the same rules.
+  monitorsLua = let
+    hostLua = osConfig.kebun.host.monitorsLua or "";
+  in
+    if hostLua != ""
+    then hostLua
+    else ''
+      -- Kebun monitor layout — host provides none (kebun.host.monitorsLua);
+      -- single preferred output, auto-positioned.
+      hl.monitor({ output = "", mode = "preferred", position = "auto", scale = 1 })
+    '';
+
+  # Re-enable an output with kebun's defaults. The shell's Display panel turns
+  # a display back on with mode "preferred", position "auto", scale "auto",
+  # which isn't what monitors.lua says (ume's LG UltraFine came back at 1.5
+  # beside the Lenovo, not 1.6 above it). The (patched) panel calls this
+  # instead: it runs the host's monitors.lua against a stub `hl` to collect
+  # its hl.monitor rules, picks the last rule matching the connector (by name
+  # or `desc:` prefix, as Hyprland does), else the "" catch-all, and hands
+  # that rule (as JSON, retargeted at the connector) to monitor-restack
+  # --include, which enables it and re-stacks in a single eval. Runtime only,
+  # like monitor-restack.
+  monitorRuleResolver = pkgs.writeText "monitor-rule.lua" ''
+    local name, desc, file = arg[1], arg[2] or "", arg[3]
+    local rules = {}
+    local noop = function() end
+    hl = setmetatable({
+      monitor = function(t) rules[#rules + 1] = t end,
+    }, { __index = function() return noop end })
+    dofile(file)
+
+    local function matches(o)
+      if type(o) ~= "string" or o == "" then return false end
+      if o:sub(1, 5) == "desc:" then
+        local want = o:sub(6)
+        return desc ~= "" and desc:sub(1, #want) == want
+      end
+      return o == name
+    end
+
+    local pick, fallback
+    for _, r in ipairs(rules) do
+      if matches(r.output) then pick = r
+      elseif r.output == nil or r.output == "" then fallback = r end
+    end
+    local rule = pick or fallback or {}
+
+    local function json(v)
+      local t = type(v)
+      if t == "string" then
+        return '"' .. (v:gsub('[%c"\\]', function(c)
+          return string.format("\\u%04x", c:byte())
+        end)) .. '"'
+      elseif t == "number" or t == "boolean" then return tostring(v)
+      elseif t == "table" then
+        local parts = {}
+        if v[1] ~= nil then
+          for _, x in ipairs(v) do parts[#parts + 1] = json(x) end
+          return "[" .. table.concat(parts, ",") .. "]"
+        end
+        for k, x in pairs(v) do parts[#parts + 1] = json(tostring(k)) .. ":" .. json(x) end
+        return "{" .. table.concat(parts, ",") .. "}"
+      end
+      return "null"
+    end
+
+    local out = { output = name, disabled = false,
+      mode = "preferred", position = "auto", scale = "auto" }
+    for k, v in pairs(rule) do
+      if k ~= "output" and k ~= "disabled" then out[k] = v end
+    end
+    io.write(json(out))
+  '';
+  monitorEnable = pkgs.writeShellScriptBin "monitor-enable" ''
+    set -euo pipefail
+    name=''${1:?usage: monitor-enable <connector>}
+    desc=$(${hyprland}/bin/hyprctl monitors all -j \
+      | ${pkgs.jq}/bin/jq -r --arg n "$name" 'first(.[] | select(.name == $n) | .description) // ""')
+    rule=$(${pkgs.lua5_4}/bin/lua ${monitorRuleResolver} "$name" "$desc" \
+      ${pkgs.writeText "monitors.lua" monitorsLua})
+    exec ${monitorRestack}/bin/monitor-restack --include "$rule"
   '';
 in {
   # ─── Hyprland — Lua layer (ADR-0007 Stage 3) ───
@@ -157,12 +278,14 @@ in {
   #   omarchy-toggle-nightlight verb drives it via `hyprctl hyprsunset temperature`
   # - hyprmon is the monitor layout/profile TUI (wrapped above)
   # - monitor-restack keeps kebun.host.monitorStack after live changes (above)
+  # - monitor-enable re-enables an output with its monitors.lua rule (above)
   home.packages = [
     hyprland
     pkgs.pavucontrol
     pkgs.hyprsunset
     hyprmon
     monitorRestack
+    monitorEnable
   ];
 
   # ─── Lua layer entry ───
@@ -228,16 +351,7 @@ in {
   # Monitor layout is host-provided: NixOS hosts set kebun.host.monitorsLua
   # (hosts/<name>/default.nix) and it is rendered verbatim here. A host that
   # provides none gets the single-preferred-output fallback below.
-  xdg.configFile."hypr/monitors.lua".text = let
-    hostLua = osConfig.kebun.host.monitorsLua or "";
-  in
-    if hostLua != ""
-    then hostLua
-    else ''
-      -- Kebun monitor layout — host provides none (kebun.host.monitorsLua);
-      -- single preferred output, auto-positioned.
-      hl.monitor({ output = "", mode = "preferred", position = "auto", scale = 1 })
-    '';
+  xdg.configFile."hypr/monitors.lua".text = monitorsLua;
 
   xdg.configFile."hypr/input.lua".text = ''
     -- Kebun input overrides — ported from the old hyprland.conf input block

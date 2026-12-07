@@ -28,14 +28,20 @@
  
 --- a/shell/plugins/panels/monitor/Panel.qml
 +++ b/shell/plugins/panels/monitor/Panel.qml
-@@ -308,7 +308,9 @@
+@@ -308,7 +308,15 @@
      var expr = enabled
        ? 'hl.monitor({ output = ' + output + ', disabled = true })'
        : 'hl.monitor({ output = ' + output + ', disabled = false, mode = "preferred", position = "auto", scale = "auto" })'
 -    actionProc.command = ["hyprctl", "eval", expr]
-+    // Kebun: re-stack afterwards (kebun.host.monitorStack); a re-enabled
-+    // output comes back at position "auto" otherwise.
-+    actionProc.command = ["bash", "-c", 'hyprctl eval "$1" && { command -v monitor-restack >/dev/null 2>&1 && monitor-restack || true; }', "kebun-toggle-display", expr]
++    // Kebun: re-enabling goes through monitor-enable, which restores the
++    // output's mode/scale/position from the host's monitors.lua
++    // (kebun.host.monitorsLua) instead of preferred/auto/auto, then
++    // re-stacks (kebun.host.monitorStack). Disabling re-stacks the rest.
++    // Without the kebun helpers this falls back to upstream's expression.
++    actionProc.command = ["bash", "-c",
++      'if [ "$3" = enable ] && command -v monitor-enable >/dev/null 2>&1; then monitor-enable "$2"; '
++      + 'else hyprctl eval "$1" && { command -v monitor-restack >/dev/null 2>&1 && monitor-restack || true; }; fi',
++      "kebun-toggle-display", expr, name, enabled ? "disable" : "enable"]
      if (!actionProc.running) actionProc.running = true
    }
  
