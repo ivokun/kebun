@@ -796,6 +796,31 @@ in {
 
     -- Idle inhibit on fullscreen.
     o.window(".*", { idle_inhibit = "fullscreen" })
+
+    -- Steam Big Picture stays fullscreen across games. A workspace holds one
+    -- fullscreen window, so a game going fullscreen beside Big Picture takes
+    -- it away, and Steam never asks for it back when the game exits — Big
+    -- Picture is left tiled. When any other window closes on Big Picture's
+    -- workspace and nothing else there is fullscreen, restore it.
+    local BIG_PICTURE = "Steam Big Picture Mode"
+    hl.on("window.close", function(closed)
+      if not closed or closed.title == BIG_PICTURE then return end
+      local ws = closed.workspace
+      if not ws then return end
+      local big, other_fullscreen = nil, false
+      for _, w in ipairs(hl.get_workspace_windows(ws) or {}) do
+        if w.stable_id ~= closed.stable_id then
+          if w.class == "steam" and w.title == BIG_PICTURE then
+            big = w
+          elseif (w.fullscreen or 0) ~= 0 then
+            other_fullscreen = true
+          end
+        end
+      end
+      if big and (big.fullscreen or 0) == 0 and not other_fullscreen then
+        hl.dispatch(hl.dsp.window.fullscreen({ action = "set", window = big }))
+      end
+    end)
   '';
 
   xdg.configFile."hypr/looknfeel.lua".text = ''
