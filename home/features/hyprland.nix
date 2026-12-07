@@ -337,8 +337,11 @@ in {
     -- Kvantum styling for Qt apps.
     hl.env("QT_STYLE_OVERRIDE", "kvantum")
 
-    -- Carried over from the old env block.
-    hl.env("SDL_VIDEODRIVER", "wayland")
+    -- Carried over from the old env block. SDL_VIDEODRIVER is deliberately
+    -- unset (upstream sets none): forcing "wayland" made native SDL games
+    -- open as Wayland windows, which Steam (an X11 client) can't see focused,
+    -- so Big Picture kept consuming controller input alongside the game.
+    -- Opt a game into native Wayland with `SDL_VIDEODRIVER=wayland %command%`.
     hl.env("GDK_SCALE", "1")
     hl.env("TERMINAL", "alacritty")
 
