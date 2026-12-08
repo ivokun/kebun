@@ -241,6 +241,12 @@ in {
 
   den.schema.user.classes = lib.mkDefault ["homeManager"];
 
+  # Hosts accept their users' OS-level content explicitly (den v0.20,
+  # discussion #750): den.aspects.ivokun's nixos block (the account and
+  # sudo policy) previously reached hosts only via the transition default
+  # that ends 2027-01-01. This keeps today's behaviour unchanged.
+  den.schema.host.includes = [den.batteries.user-aspects];
+
   # ─── Defaults (stateVersion) ───
   den.default.nixos.system.stateVersion = "25.05";
   den.default.homeManager.home.stateVersion = "25.05";
