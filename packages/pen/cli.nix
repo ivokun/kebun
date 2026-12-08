@@ -1,4 +1,4 @@
-# pen.dev CLI 0.3.14 (formerly Pencil CLI) — headless .pen editing, the
+# pen.dev CLI 0.3.22 (formerly Pencil CLI) — headless .pen editing, the
 # `pen interactive` MCP shell, and `pen --agent …` prompt runs. Packed from
 # the npm registry tarball; the committed lockfile (cli-package-lock.json)
 # pins the resolved dependency tree, and npmDepsHash pins its contents.
@@ -30,11 +30,11 @@
 }:
 buildNpmPackage rec {
   pname = "pen-cli";
-  version = "0.3.14";
+  version = "0.3.22";
 
   src = fetchzip {
     url = "https://registry.npmjs.org/@pen.dev/cli/-/cli-${version}.tgz";
-    hash = "sha256-szEHjZTpCAVyPB/wSLErurumpM4QRvVSo1prhxpOLIc=";
+    hash = "sha256-WKShg1pw+/s6GkBBj+uMEKFG4K79Bi5g5NgakquZ2bM=";
   };
 
   # engines.node >= 22.19.
@@ -54,7 +54,7 @@ buildNpmPackage rec {
     '
   '';
 
-  npmDepsHash = "sha256-peTVm45yaNARUc2DrYlszFLdNsv0nA44ErMj5+Ijn6Q=";
+  npmDepsHash = "sha256-UcRoSko0yfrGw2lF7mojqMjkP2wMUUCJHajaL7IvVxs=";
 
   dontNpmBuild = true;
 

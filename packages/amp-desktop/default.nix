@@ -20,7 +20,7 @@
   symlinkJoin,
 }: let
   pname = "amp-desktop";
-  version = "0.1.29939881";
+  version = "0.1.29943721";
 
   unwrapped = stdenv.mkDerivation {
     pname = "${pname}-unwrapped";
@@ -28,7 +28,7 @@
 
     src = fetchurl {
       url = "https://static.ampcode.com/linux/${version}/amp-desktop-${version}-amd64.deb";
-      hash = "sha256-dmG4cxfJkG3KUTNFhQe4mXO6Coo65jGpP9fUbfO8rOM=";
+      hash = "sha256-umtj7zUJdNjFsQZf2C1I40LUHXW8/ObGKNM09am7rSI=";
     };
 
     buildCommand = ''

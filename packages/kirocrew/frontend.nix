@@ -12,7 +12,7 @@ buildNpmPackage (finalAttrs: {
 
   nodejs = nodejs_22;
 
-  npmDepsHash = "sha256-rWq+CFxnx58NSapnfiohmmJmcVMVVmk58S6ifXb9goY=";
+  npmDepsHash = "sha256-TJCENGBfwWtYPkbNkZBXZHTkQ+wJYD/VIceKAK0pktU=";
 
   installPhase = ''
     runHook preInstall

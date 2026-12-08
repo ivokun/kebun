@@ -24,11 +24,11 @@
   fetchurl,
 }:
 amp-cli.overrideAttrs (finalAttrs: previousAttrs: {
-  version = "0.0.1792368068-g91990d";
+  version = "0.0.1796688056-g082d31";
 
   src = fetchurl {
     url = "https://static.ampcode.com/cli/${finalAttrs.version}/amp-linux-x64-baseline.gz";
-    hash = "sha256-if3hAhmwHZo8zVq3m9XCRkf8q5hCtSTsPZ6GUdddOaw=";
+    hash = "sha256-/T8FD+FKr9xqucZvJwKX8bt3zAVTxqTNju0D/eCOVLM=";
   };
 
   # Keep passthru.sources consistent with the pinned src (the original

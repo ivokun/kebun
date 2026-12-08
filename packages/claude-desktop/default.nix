@@ -89,7 +89,7 @@
   OVMFFull,
 }: let
   pname = "claude-desktop";
-  version = "4.23118.0";
+  version = "18.35363.2";
 
   # The raw Electron tree from the official deb. The deb's maintainer scripts
   # (postinst: apt-repo registration + AppArmor profile) are deliberately not
@@ -100,7 +100,7 @@
 
     src = fetchurl {
       url = "https://downloads.claude.ai/claude-desktop/apt/stable/pool/main/c/claude-desktop/claude-desktop_${version}_amd64.deb";
-      hash = "sha256-GtmW6MqrBcmzdGRgUcQMtrudhPNxdW8VuNNyiJdRWpc=";
+      hash = "sha256-Uk8SNfPVtJvNc1FWne91xXRBVdgdtPHC0FxC6U9A6kA=";
     };
 
     # A deb is an ar archive holding data.tar.xz — stdenv's ar/xz/tar unpack

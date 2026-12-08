@@ -21,13 +21,13 @@
 }:
 python3.pkgs.buildPythonApplication (finalAttrs: {
   pname = "kirocrew";
-  version = "0.12.2";
+  version = "0.14.2";
 
   src = fetchFromGitHub {
     owner = "kirodotdev";
     repo = "KiroCrew";
     tag = "v${finalAttrs.version}";
-    hash = "sha256-r582DkzVUZC8xl6zT5kB7FKYk25CV35wMkKeEmnjJOk=";
+    hash = "sha256-93liLksZdraAaMrz/RryVHl5yeUDxBk8NJdhC7y755Y=";
   };
 
   pyproject = true;
@@ -64,6 +64,10 @@ python3.pkgs.buildPythonApplication (finalAttrs: {
       pyyaml
       opentelemetry-api
       opentelemetry-sdk
+      # New runtime deps in 0.14.x.
+      opentelemetry-exporter-otlp-proto-http
+      olefile
+      publicsuffixlist
       uv # PPTX Maker provisions its engine into a uv-managed venv
     ]
     ++ lib.optionals stdenv.hostPlatform.isDarwin [
@@ -85,6 +89,9 @@ python3.pkgs.buildPythonApplication (finalAttrs: {
     "cron-descriptor"
     "croniter"
     "cryptography"
+    # 0.14.2 pins exact patch releases; nixpkgs is one point release away.
+    "publicsuffixlist"
+    "opentelemetry-exporter-otlp-proto-http"
   ];
 
   # Stage the built dashboard into the tree where upstream expects it

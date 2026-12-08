@@ -25,7 +25,7 @@
   xdg-utils,
   tesseract,
 }: let
-  version = "1.25.0";
+  version = "1.27.0";
 
   # The release tarball ships only bundled font/icon notices; the upstream
   # MIT LICENSE is not inside it. Fetch the tagged license text explicitly so
@@ -46,7 +46,7 @@ in
 
     src = fetchurl {
       url = "https://github.com/omacom/omasnap/releases/download/v${version}/omasnap-${version}-archlinux-x86_64.tar.gz";
-      hash = "sha256-p2t/WAkmh5k65z58d7lYGuCXwNbWX2QgxItcnxj3Dq8=";
+      hash = "sha256-KCWUiKqejxHPed7eNkwDmG5c7VV077Jf5BKZuuc2M1M=";
     };
 
     # The release tarball has no top-level directory.
