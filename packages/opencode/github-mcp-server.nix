@@ -1,4 +1,4 @@
-# Backport 1.12.2: includes the post-1.6 authority, URL, response, write, and
+# Backport 2.3.0: includes the post-1.6 authority, URL, response, write, and
 # schema hardening required before passing a live GitHub credential to it.
 {
   lib,
@@ -8,16 +8,16 @@
 }:
 buildGoModule (finalAttrs: {
   pname = "github-mcp-server";
-  version = "1.12.2";
+  version = "2.3.0";
 
   src = fetchFromGitHub {
     owner = "github";
     repo = "github-mcp-server";
     tag = "v${finalAttrs.version}";
-    hash = "sha256-UCzRYbVLmMMC1LZeThhF8G8r4sFQdLIqSa5AxrisqgE=";
+    hash = "sha256-/AR6edAJT1WrHEoYvBgh9rQz1EhWMn1acbFcZPEwom4=";
   };
 
-  vendorHash = "sha256-dqn9W2gOb3ZCfppzfSczDO2bvpwsGyPe4I/h6y3JL9A=";
+  vendorHash = "sha256-xe11l2K2Zg1PmXEbnnPlIVHcOZJ0ucOpjq5ygJnxQUU=";
 
   ldflags = [
     "-s"

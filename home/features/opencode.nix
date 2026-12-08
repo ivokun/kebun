@@ -35,7 +35,6 @@
     "nixos"
     "obsidian-multivault"
     "pencil"
-    "sequential-thinking"
   ];
   localMcpNames = lib.sort builtins.lessThan (builtins.attrNames (
     lib.filterAttrs (_name: server: server.type == "local") sourceServers
@@ -88,11 +87,6 @@
                     "--socket"
                     "{env:XDG_RUNTIME_DIR}/kebun-memory/memory.sock"
                   ];
-                };
-              sequential-thinking =
-                sourceServers.sequential-thinking
-                // {
-                  command = sanitizedCommand githubTokenVariables "${mcpServers}/bin/mcp-server-sequential-thinking" [];
                 };
               nixos =
                 sourceServers.nixos

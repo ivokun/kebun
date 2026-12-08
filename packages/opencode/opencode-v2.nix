@@ -13,12 +13,12 @@
   wayland,
   writableTmpDirAsHomeHook,
 }: let
-  version = "2.4.1";
+  version = "2.4.5";
   src = fetchFromGitHub {
     owner = "anomalyco";
     repo = "opencode";
     tag = "v${version}";
-    hash = "sha256-0bgTMqKMooQZ2MO8O64uvp/XI0NluBvmxR+wKXMUScI=";
+    hash = "sha256-PnQXm5mhKi014TBzIMDoiueihZO8Sk7FoP2S3Vlqk44=";
   };
 
   # V2 is not packaged by the pinned nixpkgs revision. Keep upstream's Bun
@@ -71,10 +71,11 @@
     dontFixup = true;
     outputHashAlgo = "sha256";
     outputHashMode = "recursive";
-    # Recomputed with the pinned Nix/Bun toolchain. For v2.4.1 it matches
-    # upstream's published nix/hashes.json x86_64-linux value (v2.2.6's did
-    # not), so recompute rather than copy on every bump.
-    outputHash = "sha256-sdMjb/l8SIthDbBJO3VzpyoOL9auoFGjVb6HdlxkQGg=";
+    # Recomputed with the pinned Nix/Bun toolchain. Upstream's published
+    # nix/hashes.json x86_64-linux value does not always match (v2.4.1's did,
+    # v2.2.6's and v2.4.5's did not), so recompute rather than copy on every
+    # bump.
+    outputHash = "sha256-mdDpx06d+ua9sjCe5WP1Y+e2CiO0ucWsORkNVeZ/+3g=";
   };
 in
   stdenvNoCC.mkDerivation (finalAttrs: {
@@ -91,7 +92,7 @@ in
       writableTmpDirAsHomeHook
     ];
 
-    # Upstream v2.4.1 pins Bun 1.4.4, which is the pinned nixpkgs Bun, so the
+    # Upstream v2.4.5 pins Bun 1.4.4, which is the pinned nixpkgs Bun, so the
     # version gate passes as-is. Keep the substitution so a local Bun drift
     # warns instead of aborting the build.
     postPatch = ''
@@ -120,7 +121,11 @@ in
       runHook preBuild
 
       cd packages/cli
-      bun --bun ./script/build.ts --single --skip-install
+      # Since v2.4.5 the release build downloads ripgrep from GitHub to embed
+      # it; the sandbox has no network. Skip the embed like upstream's own
+      # nix/opencode.nix: the CLI then resolves `rg` from PATH first, which
+      # the wrapper below pins to nixpkgs' ripgrep.
+      bun --bun ./script/build.ts --single --skip-install --skip-ripgrep
 
       runHook postBuild
     '';

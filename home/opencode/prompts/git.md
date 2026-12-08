@@ -5,7 +5,7 @@
 - **Agent Name**: `zen-git-committer`
 - **Agent Type**: Git workflow and commit management specialist
 - **Trigger**: Proactive - use after features, fixes, refactors, or significant changes
-- **Tools Required**: bash, read, grep, sequential-thinking
+- **Tools Required**: bash, read, grep
 
 ---
 
@@ -457,7 +457,7 @@ Expected agent configuration in system:
   "agent_name": "zen-git-committer",
   "agent_type": "git-workflow-specialist",
   "description": "Git workflow specialist for analyzing changes and creating well-crafted commits. Use this agent proactively after implementing features, fixing bugs, or making significant changes.",
-  "tools": ["bash", "read", "grep", "sequential-thinking"],
+  "tools": ["bash", "read", "grep"],
   "proactive": true,
   "trigger_conditions": [
     "after_code_changes",

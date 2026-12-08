@@ -5,10 +5,10 @@
 # unmanaged runtime prerequisite, see below), while the wrapper and its
 # interpreter/readlink are still Nix-store paths.
 #
-# - mcp-nixos comes from pinned nixpkgs. Memory is the local Kebun daemon's
-#   lightweight stdio adapter, packaged alongside its independent server.
-#   Sequential thinking 2026.8.31 and github-mcp-server 1.12.2 are security/
-#   compatibility backports in this directory.
+# - mcp-nixos comes from pinned nixpkgs. Memory is the
+#   local Kebun daemon's lightweight stdio adapter, packaged alongside its
+#   independent server. github-mcp-server 2.3.0 is a security backport in
+#   this directory.
 # - browsermcp and gitnexus are packed from their npm registry tarballs
 #   with lockfile-pinned dependency trees (./*.nix + ./*-package-lock.json).
 # - browse (OpenCode Browse) is built from its tagged Rust source; the store
@@ -26,7 +26,6 @@
   browsermcp = pkgs.callPackage ./browsermcp.nix {};
   gitnexus = pkgs.callPackage ./gitnexus.nix {};
   githubMcpServer = pkgs.callPackage ./github-mcp-server.nix {};
-  sequentialThinking = pkgs.callPackage ./sequential-thinking.nix {};
   memory = pkgs.callPackage ./memory.nix {};
   whisperopencodePush = pkgs.callPackage ./whisperopencode-push.nix {};
 
@@ -41,7 +40,6 @@
   # memory adapters connect to the single owning kebun-memory daemon.
   mcp-servers = pkgs.runCommand "opencode-mcp-servers" {} ''
     mkdir -p $out/bin
-    ln -s ${sequentialThinking}/bin/mcp-server-sequential-thinking $out/bin/mcp-server-sequential-thinking
     ln -s ${pkgs.mcp-nixos}/bin/mcp-nixos $out/bin/mcp-nixos
     ln -s ${githubMcpServer}/bin/github-mcp-server $out/bin/github-mcp-server
   '';
@@ -83,7 +81,6 @@ in {
     mcp-servers
     memory
     opencode-pencil-mcp
-    sequentialThinking
     whisperopencodePush
     ;
 

@@ -14,17 +14,17 @@
 }:
 rustPlatform.buildRustPackage (finalAttrs: {
   pname = "browse";
-  version = "0.1.0";
+  version = "0.3.1";
 
   src = fetchFromGitHub {
     owner = "anomalyco";
     repo = "browse";
     tag = "v${finalAttrs.version}";
-    hash = "sha256-5AKN01QsquK7XmaGSo7eiFbUcus2Q+teO+++7qReUbw=";
+    hash = "sha256-1+x9vsPeYaKLt+O5v+lwhvW1gha0F9C5V0DRrCZ/GMY=";
   };
 
   sourceRoot = "${finalAttrs.src.name}/rust";
-  cargoHash = "sha256-RC27sSYrjnCFN6CpNnO0QPRxTleBPrGQRWEwg4USLVI=";
+  cargoHash = "sha256-vTe7lTjFYm82V5g8HmB+7SuseCyKsRp1a9X87vHZj24=";
 
   cargoBuildFlags = ["-p" "browse"];
   # The test suites drive a relay over loopback sockets and temp HOMEs; the

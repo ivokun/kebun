@@ -918,24 +918,6 @@
         ],
         "disabled": false
       },
-      "sequential-thinking": {
-        "type": "local",
-        "command": [
-          "env",
-          "-u",
-          "GITHUB_TOKEN",
-          "-u",
-          "GH_TOKEN",
-          "-u",
-          "GITHUB_PERSONAL_ACCESS_TOKEN",
-          "-u",
-          "GITHUB_ENTERPRISE_TOKEN",
-          "-u",
-          "GH_ENTERPRISE_TOKEN",
-          "mcp-server-sequential-thinking"
-        ],
-        "disabled": false
-      },
       "nixos": {
         "type": "local",
         "command": [
