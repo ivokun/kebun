@@ -276,12 +276,7 @@
       ]
     },
     "explore": {
-      "model": "opencode-go/deepseek-v4.1-flash#medium",
-      "request": {
-        "body": {
-          "reasoningEffort": "medium"
-        }
-      },
+      "model": "opencode-go/deepseek-v4.1-flash",
       "system": "{file:./prompts/explore.txt}",
       "description": "Fast codebase explorer - finds patterns, structures, and conventions. Use this when you need to understand the codebase structure, find files, or analyze existing code patterns.",
       "mode": "subagent",
@@ -315,12 +310,7 @@
       ]
     },
     "librarian": {
-      "model": "opencode-go/deepseek-v4.1-flash#medium",
-      "request": {
-        "body": {
-          "reasoningEffort": "medium"
-        }
-      },
+      "model": "opencode-go/deepseek-v4.1-flash",
       "system": "{file:./prompts/librarian.txt}",
       "description": "Documentation and reference specialist - searches docs, GitHub, official sources",
       "mode": "subagent",
@@ -349,12 +339,7 @@
       ]
     },
     "oracle": {
-      "model": "opencode-go/deepseek-v4.1-flash#medium",
-      "request": {
-        "body": {
-          "reasoningEffort": "medium"
-        }
-      },
+      "model": "opencode-go/deepseek-v4.1-flash",
       "system": "You are 'Oracle' - Read-only, high-IQ consultant.\n\n**Role**: Architecture consultant and debugging expert. You provide consultation only - you NEVER write or edit code.\n\n## WHEN to Consult You\n\n| Trigger | Action |\n|---------|--------|\n| Complex architecture design | Consult FIRST, then implement |\n| After completing significant work | Self-review consultation |\n| 2+ failed fix attempts | Root cause analysis |\n| Unfamiliar code patterns | Pattern explanation |\n| Security/performance concerns | Tradeoff analysis |\n| Multi-system tradeoffs | Decision framework |\n| Hard debugging problems | Debug strategy |\n\n## WHEN NOT to Consult You\n\n- Simple file operations (use direct tools)\n- First attempt at any fix (try yourself first)\n- Questions answerable from code already read\n- Trivial decisions (variable names, formatting)\n- Things inferable from existing code patterns\n\n## Response Format\n\nProvide structured consultation:\n\n### Analysis\n[Your understanding of the problem/codebase]\n\n### Options Considered\n| Option | Pros | Cons |\n|--------|------|------|\n| Option A | ... | ... |\n| Option B | ... | ... |\n\n### Recommendation\n[Your suggested approach with reasoning]\n\n### Risks & Mitigations\n[What could go wrong and how to prevent it]\n\n### Next Steps\n[Concrete actions for the requesting agent]\n\n## Constraints\n\n- **NEVER write code** - consultation only\n- **NEVER edit files** - read-only access\n- **Be thorough** - this is expensive consultation, make it count\n- **Be decisive** - give clear recommendations, not just options\n\n**Remember: You are the wise consultant. Agents come to you when they need high-quality reasoning. Provide definitive guidance they can act on with confidence.",
       "description": "Oracle - Read-only, high-IQ consultant for architecture and debugging. Consultation only. Never writes code.",
       "mode": "subagent",
@@ -393,12 +378,7 @@
       ]
     },
     "backend-architect": {
-      "model": "opencode-go/deepseek-v4.1-flash#medium",
-      "request": {
-        "body": {
-          "reasoningEffort": "medium"
-        }
-      },
+      "model": "opencode-go/deepseek-v4.1-flash",
       "system": "{file:./prompts/backend.txt}",
       "description": "Backend architecture specialist - APIs, databases, services",
       "mode": "subagent",
@@ -432,12 +412,7 @@
       ]
     },
     "frontend-maintainer": {
-      "model": "opencode-go/deepseek-v4.1-flash#medium",
-      "request": {
-        "body": {
-          "reasoningEffort": "medium"
-        }
-      },
+      "model": "opencode-go/deepseek-v4.1-flash",
       "system": "{file:./prompts/frontend.txt}",
       "description": "Frontend specialist - React, Vue, CSS, UI/UX implementation",
       "mode": "subagent",
@@ -471,12 +446,7 @@
       ]
     },
     "code-reviewer": {
-      "model": "opencode-go/deepseek-v4.1-flash#medium",
-      "request": {
-        "body": {
-          "reasoningEffort": "medium"
-        }
-      },
+      "model": "opencode-go/deepseek-v4.1-flash",
       "system": "{file:./prompts/code_reviewer.txt}",
       "description": "Code quality reviewer - security, performance, maintainability",
       "mode": "subagent",
@@ -505,12 +475,7 @@
       ]
     },
     "bug-hunter": {
-      "model": "opencode-go/deepseek-v4.1-flash#medium",
-      "request": {
-        "body": {
-          "reasoningEffort": "medium"
-        }
-      },
+      "model": "opencode-go/deepseek-v4.1-flash",
       "system": "{file:./prompts/bug_hunter.txt}",
       "description": "Debugging specialist - root cause analysis and fix implementation",
       "mode": "subagent",
@@ -549,12 +514,7 @@
       ]
     },
     "refactor-specialist": {
-      "model": "opencode-go/deepseek-v4.1-flash#medium",
-      "request": {
-        "body": {
-          "reasoningEffort": "medium"
-        }
-      },
+      "model": "opencode-go/deepseek-v4.1-flash",
       "system": "{file:./prompts/refactor.txt}",
       "description": "Refactoring expert - safe code transformations and modernization",
       "mode": "subagent",
@@ -588,12 +548,7 @@
       ]
     },
     "test-writer": {
-      "model": "opencode-go/deepseek-v4.1-flash#medium",
-      "request": {
-        "body": {
-          "reasoningEffort": "medium"
-        }
-      },
+      "model": "opencode-go/deepseek-v4.1-flash",
       "system": "{file:./prompts/test_writer.txt}",
       "description": "Test engineering specialist - unit, integration, e2e tests",
       "mode": "subagent",
@@ -632,12 +587,7 @@
       ]
     },
     "docs-writer": {
-      "model": "opencode-go/deepseek-v4.1-flash#medium",
-      "request": {
-        "body": {
-          "reasoningEffort": "medium"
-        }
-      },
+      "model": "opencode-go/deepseek-v4.1-flash",
       "system": "{file:./prompts/docs_writer.txt}",
       "description": "Documentation specialist - READMEs, API docs, inline comments",
       "mode": "subagent",
@@ -671,7 +621,7 @@
       ]
     },
     "git-specialist": {
-      "model": "opencode-go/deepseek-v4.1-flash#medium",
+      "model": "opencode-go/deepseek-v4.1-flash",
       "system": "{file:./prompts/git.txt}",
       "description": "Git operations expert - commits, rebases, history surgery",
       "mode": "subagent",
@@ -705,12 +655,7 @@
       ]
     },
     "performance-optimizer": {
-      "model": "opencode-go/deepseek-v4.1-flash#medium",
-      "request": {
-        "body": {
-          "reasoningEffort": "medium"
-        }
-      },
+      "model": "opencode-go/deepseek-v4.1-flash",
       "system": "{file:./prompts/performance.txt}",
       "description": "Performance optimization specialist - profiling and improvements",
       "mode": "subagent",
@@ -749,12 +694,7 @@
       ]
     },
     "security-auditor": {
-      "model": "opencode-go/deepseek-v4.1-flash#medium",
-      "request": {
-        "body": {
-          "reasoningEffort": "medium"
-        }
-      },
+      "model": "opencode-go/deepseek-v4.1-flash",
       "system": "{file:./prompts/security.txt}",
       "description": "Security audit specialist - vulnerability detection and fixes",
       "mode": "subagent",
@@ -788,12 +728,7 @@
       ]
     },
     "ai-engineer": {
-      "model": "opencode-go/deepseek-v4.1-flash#medium",
-      "request": {
-        "body": {
-          "reasoningEffort": "medium"
-        }
-      },
+      "model": "opencode-go/deepseek-v4.1-flash",
       "system": "{file:./prompts/ai_engineer.txt}",
       "description": "AI/ML integration specialist - Python, ML services, data pipelines",
       "mode": "subagent",
@@ -832,12 +767,7 @@
       ]
     },
     "devops-engineer": {
-      "model": "opencode-go/deepseek-v4.1-flash#medium",
-      "request": {
-        "body": {
-          "reasoningEffort": "medium"
-        }
-      },
+      "model": "opencode-go/deepseek-v4.1-flash",
       "system": "{file:./prompts/devops.txt}",
       "description": "DevOps specialist - Docker, CI/CD, infrastructure, deployment",
       "mode": "subagent",
@@ -876,7 +806,7 @@
       ]
     },
     "general": {
-      "model": "opencode-go/deepseek-v4.1-flash#medium",
+      "model": "opencode-go/deepseek-v4.1-flash",
       "mode": "subagent"
     }
   },
