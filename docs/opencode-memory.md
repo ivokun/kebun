@@ -17,7 +17,7 @@ OpenCode sessions → MCP stdio adapters → private Unix socket
                               one user daemon / one PGlite owner
                                             ↓
                                file-backed event log + outbox
-                                            ↓ optional HTTPS
+                                            ↓ optional HTTPS, or Iroh via iroh-gateway
                             Pasal sync server → PostgreSQL
 ```
 
@@ -97,6 +97,19 @@ An observed entity deletion can leave an unseen concurrent observation active.
 Search/open results therefore expose matching `assertions` even when no entity
 declaration survives. Inspect assertion IDs and conflicts as well as `entities`;
 an empty entity list does not necessarily mean that no matching knowledge exists.
+
+### Search, digest and credential filter
+
+`search_nodes` matches any word of the query and returns the best entities
+first (`limit` defaults to 10). `home/opencode/plugins/memory-recall.js` adds a
+digest to every session, subagents included: facts matching the first prompt,
+user preferences, and the names of other entries. Its scopes are
+`project:<basename of the canonical checkout>` and `user:<login>`; memory filed
+under another name is not found by it. If the daemon is unavailable the session
+simply has no digest.
+
+Writes that look like they contain a credential fail with `secret_detected`.
+Reword and retry. The filter is a backstop, not a guarantee.
 
 ## Identity
 
@@ -246,10 +259,10 @@ surviving store/export. Never hand-edit cursors or manufacture an epoch reset.
 Before enabling another host, complete Pasal's artifact pin, PostgreSQL
 authentication/inventory, private tailnet/ACL, device registry, and
 backup/restore gates. The host opt-in is
-`kebun.host.memorySync`: `enable`, `enrollmentConfirmed`, `url` (HTTPS), and
-`tokenFile` (absolute runtime string path). Both booleans default to false;
+`kebun.host.memorySync`: `enable`, `enrollmentConfirmed`, `url` (HTTPS) or
+`irohEndpoint`, and `tokenFile` (absolute runtime string path). Both booleans default to false;
 confirmation records operator completion, not automated enrollment. HM passes
-`--sync-url` and `--token-file` only when enabled. The token is read at each
+`--sync-url` or `--iroh-endpoint`, and `--token-file`, only when enabled. The token is read at each
 sync cycle. Tokens belong in runtime secret files, never the repository, Nix
 store, command arguments, or memory records.
 
@@ -276,6 +289,24 @@ activated on the matching host. A stale drop-in `ExecStart=` overrides the
 HM-owned unit, and deleting it before that activation would drop sync flags
 the old base unit does not yet carry. After removal, reload the user manager
 and restart the service so the declarative unit takes effect.
+
+### Iroh transport
+
+With `memorySync.irohEndpoint` set instead of `url`, the daemon reaches the sync
+server through Iroh, without Tailscale (ADR-0021). Tokens and enrollment are
+unchanged. To move over:
+
+1. On orbit001, run `kebun-memory iroh-keygen --output ABS` once. It writes a
+   private key (mode 0600) and prints the public endpoint ID. Back the key up as
+   a secret: losing it changes the ID.
+2. Run `kebun-memory iroh-gateway --secret-key-file ABS` as its own unprivileged
+   service, with outbound network, access to the loopback sync server, and no
+   database credentials. `--server-url` defaults to `http://127.0.0.1:8790`.
+3. On each host replace `url` with `irohEndpoint = "<ID>"`, switch, and check
+   that `status` reports a fresh `sync.lastSuccessAt` and no `lastError`.
+4. Retire the Tailscale node only after both hosts have synchronized.
+
+Reverting is the same edit backwards; the event log and cursor are unaffected.
 
 The private remote API is **not MCP**: only the daemon talks to it. It uses
 authenticated `/v1/sync/info`, `/v1/sync/push`, and `/v1/sync/pull` routes and
