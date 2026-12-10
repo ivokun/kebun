@@ -28,9 +28,12 @@
       "--actor-id"
       host.memoryActorId
     ]
-    ++ lib.optionals (sync.enable && sync.url != null && sync.tokenFile != null) [
-      "--sync-url"
-      (unitLiteral sync.url)
+    ++ lib.optionals (sync.enable && sync.tokenFile != null) (
+      if sync.irohEndpoint != null
+      then ["--iroh-endpoint" sync.irohEndpoint]
+      else ["--sync-url" (unitLiteral sync.url)]
+    )
+    ++ lib.optionals (sync.enable && sync.tokenFile != null) [
       "--token-file"
       (unitLiteral sync.tokenFile)
     ];
@@ -74,7 +77,11 @@ in {
       NoNewPrivileges = true;
       LockPersonality = true;
       RestrictSUIDSGID = true;
-      RestrictAddressFamilies = ["AF_UNIX"] ++ lib.optionals sync.enable ["AF_INET" "AF_INET6"];
+      RestrictAddressFamilies =
+        ["AF_UNIX"]
+        ++ lib.optionals sync.enable ["AF_INET" "AF_INET6"]
+        # Iroh watches interface changes to keep its direct paths working.
+        ++ lib.optionals (sync.enable && sync.irohEndpoint != null) ["AF_NETLINK"];
       Environment = ["NODE_EXTRA_CA_CERTS=${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt"];
       UnsetEnvironment = [
         "GITHUB_TOKEN"

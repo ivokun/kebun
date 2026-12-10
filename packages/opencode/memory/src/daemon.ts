@@ -18,6 +18,11 @@ export interface SyncStatus {
   lastError: { code: string; message: string } | null;
 }
 
+interface SyncOptions { url: string; tokenFile: string; fetchImpl?: typeof fetch; close?: () => Promise<void>; }
+
+// Iroh reuses the HTTP sync client; this name is never resolved.
+const IROH_URL = "https://iroh.invalid";
+
 class SyncWorker {
   private timer: NodeJS.Timeout | undefined;
   private pass: Promise<void> | undefined;
@@ -27,7 +32,7 @@ class SyncWorker {
   private failures = 0;
   private readonly state: SyncStatus;
 
-  constructor(private readonly store: LocalStore, private readonly options: { url: string; tokenFile: string } | undefined,
+  constructor(private readonly store: LocalStore, private readonly options: SyncOptions | undefined,
     private readonly pollSeconds: number) {
     this.state = { enabled: options !== undefined, running: false, lastAttemptAt: null, lastSuccessAt: null,
       nextAttemptAt: null, lastError: null };
@@ -85,12 +90,13 @@ class SyncWorker {
     this.state.nextAttemptAt = null;
     this.controller.abort();
     await this.pass;
+    await this.options?.close?.();
   }
 }
 
 export async function startDaemon(options: {
   stateDir: string; socket: string; accountId: string; actorId: string;
-  syncUrl?: string; tokenFile?: string; pollSeconds?: number; restore?: string;
+  syncUrl?: string; irohEndpoint?: string; tokenFile?: string; pollSeconds?: number; restore?: string;
 }): Promise<{ server: Server; store: LocalStore; stop: () => Promise<void> }> {
   const socket = absolutePath(options.socket);
   if (Buffer.byteLength(socket) > 103) throw new MemoryError("unsafe_socket", 400, "Unix socket path is too long.");
@@ -99,17 +105,26 @@ export async function startDaemon(options: {
     await lstat(socket);
     throw new MemoryError("socket_occupied", 409, "Socket path is already occupied; refusing to replace it.");
   } catch (error) { if (!hasFsCode(error, "ENOENT")) throw error; }
-  if ((options.syncUrl === undefined) !== (options.tokenFile === undefined)) {
-    throw new MemoryError("invalid_sync_config", 400, "Synchronization URL and token file must be configured together.");
+  const remotes = [options.syncUrl, options.irohEndpoint].filter((remote) => remote !== undefined).length;
+  if (remotes > 1 || (remotes === 1) !== (options.tokenFile !== undefined)) {
+    throw new MemoryError("invalid_sync_config", 400, "Configure one synchronization URL or Iroh endpoint, together with a token file.");
   }
   if (options.syncUrl !== undefined) syncBaseUrl(options.syncUrl);
   if (options.tokenFile !== undefined) absolutePath(options.tokenFile);
   const poll = options.pollSeconds ?? 60;
   if (!Number.isInteger(poll) || poll < 1 || poll > 3600) throw new MemoryError("invalid_request", 400, "Invalid synchronization interval.");
   const restore: unknown = options.restore === undefined ? undefined : JSON.parse(await readBoundedFile(options.restore, MAX_BACKUP_BYTES));
+  let sync: SyncOptions | undefined;
+  if (options.tokenFile !== undefined && options.syncUrl !== undefined) {
+    sync = { url: options.syncUrl, tokenFile: options.tokenFile };
+  } else if (options.tokenFile !== undefined && options.irohEndpoint !== undefined) {
+    // Loaded only here: local-only use never depends on the native library.
+    const { IrohClient } = await import("./iroh.js");
+    const client = IrohClient.forEndpoint(options.irohEndpoint);
+    sync = { url: IROH_URL, tokenFile: options.tokenFile, fetchImpl: client.fetch, close: () => client.close() };
+  }
   const store = await LocalStore.open({ stateDir: options.stateDir, accountId: options.accountId, actorId: options.actorId, restore });
-  const worker = new SyncWorker(store, options.syncUrl !== undefined && options.tokenFile !== undefined
-    ? { url: options.syncUrl, tokenFile: options.tokenFile } : undefined, poll);
+  const worker = new SyncWorker(store, sync, poll);
   let server: Server | undefined;
   try {
     const memory = new MemoryService(store);

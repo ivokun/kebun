@@ -132,7 +132,7 @@ in {
           description = "Optional memory replication; local operation is the default.";
           type = lib.types.submodule {
             options = {
-              enable = lib.mkEnableOption "private HTTPS memory synchronization";
+              enable = lib.mkEnableOption "private memory synchronization over HTTPS or Iroh";
               enrollmentConfirmed = lib.mkOption {
                 type = lib.types.bool;
                 default = false;
@@ -147,6 +147,15 @@ in {
                 type = lib.types.nullOr (lib.types.strMatching "https://[^[:space:]#?@]+");
                 default = null;
                 description = "Private HTTPS sync endpoint; never put a token in this URL.";
+              };
+              irohEndpoint = lib.mkOption {
+                type = lib.types.nullOr (lib.types.strMatching "[0-9a-f]{64}");
+                default = null;
+                description = ''
+                  Public Iroh endpoint ID of the sync gateway, used instead of
+                  url. It pins the gateway's identity and needs no VPN. Not a
+                  credential: the device token still authenticates this host.
+                '';
               };
               tokenFile = lib.mkOption {
                 type = lib.types.nullOr (lib.types.strMatching "/[^[:space:]]+");
@@ -173,8 +182,8 @@ in {
             message = "Memory sync requires explicit kebun.host.memorySync.enrollmentConfirmed after real host SOPS recipient/device enrollment and private endpoint/backup gates; do not fabricate Sakura's age recipient.";
           }
           {
-            assertion = !sync.enable || (sync.url != null && sync.tokenFile != null);
-            message = "Memory sync requires kebun.host.memorySync.url and a runtime tokenFile path. Keep enable = false for local-only operation.";
+            assertion = !sync.enable || ((sync.url != null) != (sync.irohEndpoint != null) && sync.tokenFile != null);
+            message = "Memory sync requires exactly one of kebun.host.memorySync.url or irohEndpoint, and a runtime tokenFile path. Keep enable = false for local-only operation.";
           }
           {
             assertion = sync.tokenFile == null || !(lib.hasPrefix builtins.storeDir sync.tokenFile);

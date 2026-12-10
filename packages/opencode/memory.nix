@@ -25,7 +25,7 @@ buildNpmPackage {
   };
 
   # prefetch-npm-deps packages/opencode/memory/package-lock.json
-  npmDepsHash = "sha256-1EEx1g5cnd+0auFwCbS+T0yUEFCjVqcaXqt/O27j5Y4=";
+  npmDepsHash = "sha256-LSCj3Dywu9kedpnmptmNh4Sj59tlZT/VF1GbVMVg4Uc=";
   nativeBuildInputs = [makeWrapper];
   npmFlags = ["--ignore-scripts"];
   npmRebuildFlags = ["--ignore-scripts"];
@@ -51,6 +51,10 @@ buildNpmPackage {
     test -s "$app/node_modules/@electric-sql/pglite/dist/pglite.wasm"
     test -s "$app/node_modules/@electric-sql/pglite/dist/pglite.data"
     test -s "$app/node_modules/@electric-sql/pglite/dist/initdb.wasm"
+    # npm may install both libc variants of Iroh's prebuilt library.
+    rm -rf "$app"/node_modules/@number0/iroh-linux-*-musl
+    ${nodejs_24}/bin/node -e 'require(process.argv[1]).SecretKey.generate()' \
+      "$app/node_modules/@number0/iroh"
 
     makeWrapper ${nodejs_24}/bin/node "$out/bin/kebun-memory" \
       --add-flags "$app/dist/cli.js" \

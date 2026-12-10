@@ -13,9 +13,11 @@ import { daemonStatusSchema, importResultSchema, MAX_BACKUP_BYTES, memoryBackupS
 import { startSyncServer } from "./sync-server.js";
 
 const usage = `kebun-memory 0.1.0
-  daemon --state-dir ABS --socket ABS --account-id UUID --actor-id UUID [--sync-url HTTPS --token-file ABS] [--poll-seconds 60] [--restore ABS]
+  daemon --state-dir ABS --socket ABS --account-id UUID --actor-id UUID [(--sync-url HTTPS | --iroh-endpoint ID) --token-file ABS] [--poll-seconds 60] [--restore ABS]
   mcp-stdio --socket ABS
   sync-server [--listen 127.0.0.1:8790] --database-url-file ABS --devices-file ABS [--rotate-epoch]
+  iroh-gateway --secret-key-file ABS [--server-url http://127.0.0.1:8790]
+  iroh-keygen --output ABS
   export --socket ABS --output ABS
   import --socket ABS --input ABS
   status --socket ABS
@@ -52,7 +54,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
     case "daemon": {
       const { values } = parseArgs({ args: argv.slice(1), strict: true, options: {
         ...common, "state-dir": { type: "string" }, "account-id": { type: "string" }, "actor-id": { type: "string" },
-        "sync-url": { type: "string" }, "token-file": { type: "string" }, "poll-seconds": { type: "string" }, restore: { type: "string" },
+        "sync-url": { type: "string" }, "iroh-endpoint": { type: "string" }, "token-file": { type: "string" }, "poll-seconds": { type: "string" }, restore: { type: "string" },
       } });
       const stateDir = absolutePath(required(values, "state-dir"));
       const socket = absolutePath(required(values, "socket"));
@@ -62,6 +64,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       if (wrapped !== null) return wrapped;
       const daemon = await startDaemon({ stateDir, socket, accountId, actorId,
         ...(values["sync-url"] === undefined ? {} : { syncUrl: values["sync-url"] }),
+        ...(values["iroh-endpoint"] === undefined ? {} : { irohEndpoint: values["iroh-endpoint"] }),
         ...(values["token-file"] === undefined ? {} : { tokenFile: absolutePath(values["token-file"]) }),
         ...(values["poll-seconds"] === undefined ? {} : { pollSeconds: Number(values["poll-seconds"]) }),
         ...(values.restore === undefined ? {} : { restore: absolutePath(values.restore) }),
@@ -89,6 +92,25 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
         await new Promise<void>((resolve, reject) => { server.close((error) => error ? reject(error) : resolve()); });
         await store.close();
       });
+      return 0;
+    }
+    case "iroh-gateway": {
+      const { values } = parseArgs({ args: argv.slice(1), strict: true, options: {
+        "secret-key-file": { type: "string" }, "server-url": { type: "string", default: "http://127.0.0.1:8790" },
+      } });
+      const { IrohGateway, parseSecretKey } = await import("./iroh.js");
+      const secretKey = parseSecretKey(await readBoundedFile(absolutePath(required(values, "secret-key-file")), 1024, true));
+      const gateway = await IrohGateway.start({ secretKey, serverUrl: values["server-url"] });
+      process.stderr.write(`kebun-memory: iroh gateway endpoint ${gateway.id}\n`);
+      await lifetime(() => gateway.close());
+      return 0;
+    }
+    case "iroh-keygen": {
+      const { values } = parseArgs({ args: argv.slice(1), strict: true, options: { output: { type: "string" } } });
+      const { generateSecretKey } = await import("./iroh.js");
+      const key = generateSecretKey();
+      await writeExclusiveFile(absolutePath(required(values, "output")), `${key.secret}\n`);
+      process.stdout.write(`${key.endpointId}\n`);
       return 0;
     }
     case "export": {
