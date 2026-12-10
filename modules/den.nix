@@ -12,6 +12,8 @@
     # definitions land on the same freeform attr and one silently wins —
     # diagrams.nix's write-diagrams was being dropped.
     inputs.den.flakeOutputs.packages
+    # Same for flake.checks: the screenshot check was hiding kebun-memory's.
+    inputs.den.flakeOutputs.checks
   ];
 
   # Formatter wrapper — alejandra reads STDIN when invoked bare, so `nix fmt`
