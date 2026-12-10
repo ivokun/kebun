@@ -6,6 +6,7 @@ import { callRequestSchema, jsonServer, readJson, sendJson } from "./http.js";
 import { LocalStore } from "./local-store.js";
 import { MemoryService, readOnlyTools } from "./memory-service.js";
 import { MAX_BACKUP_BYTES, MAX_PUSH_BYTES } from "./protocol.js";
+import { buildRecall, recallRequestSchema } from "./recall.js";
 import { syncBaseUrl, syncOnce } from "./sync.js";
 
 export interface SyncStatus {
@@ -120,6 +121,9 @@ export async function startDaemon(options: {
         const result = await memory.call(call.tool, call.arguments);
         if (!readOnlyTools.has(call.tool)) worker.trigger();
         sendJson(response, 200, result);
+      } else if (request.url === "/v1/recall" && request.method === "POST") {
+        const recall = recallRequestSchema.parse(await readJson(request, MAX_PUSH_BYTES));
+        sendJson(response, 200, { text: buildRecall(await store.readEvents(), recall) });
       } else if (request.url === "/v1/export" && request.method === "GET") {
         sendJson(response, 200, await store.exportBackup());
       } else if (request.url === "/v1/import" && request.method === "POST") {

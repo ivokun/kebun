@@ -3,6 +3,8 @@ import { z } from "zod";
 import { MemoryError } from "./errors.js";
 import { reduceGraph, type MemoryGraph } from "./graph.js";
 import { LocalStore } from "./local-store.js";
+import { rankEntities } from "./search.js";
+import { rejectSecrets } from "./secrets.js";
 import {
   enforceJsonLimit, MAX_ARRAY_ITEMS, MAX_EVENTS, memoryEventSchema, nameSchema, observationTextSchema,
   provenanceSchema, scopeSchema, uuidSchema,
@@ -31,7 +33,8 @@ export const toolSchemas = {
     supersedes: z.array(uuidSchema).max(MAX_ARRAY_ITEMS).refine((ids) => new Set(ids).size === ids.length).optional(),
   }),
   read_graph: z.strictObject({ scope: scopeSchema }),
-  search_nodes: z.strictObject({ scope: scopeSchema, query: z.string().min(1).max(1024) }),
+  search_nodes: z.strictObject({ scope: scopeSchema, query: z.string().min(1).max(1024),
+    limit: z.number().int().min(1).max(50).default(10) }),
   open_nodes: z.strictObject({ scope: scopeSchema, names }),
 };
 export type ToolName = keyof typeof toolSchemas;
@@ -87,6 +90,8 @@ export class MemoryService {
     if (!(tool in toolSchemas) || !Object.hasOwn(toolSchemas, tool)) {
       throw new MemoryError("unknown_tool", 400, "Unknown memory tool.");
     }
+    // Deletions must stay possible for text that should never have been stored.
+    if (!readOnlyTools.has(tool) && !tool.startsWith("delete_")) rejectSecrets(arguments_);
     switch (tool) {
       case "read_graph": {
         const args = toolSchemas.read_graph.parse(arguments_);
@@ -95,22 +100,11 @@ export class MemoryService {
       case "search_nodes": {
         const args = toolSchemas.search_nodes.parse(arguments_);
         const graph = reduceGraph(await this.store.readEvents(), args.scope);
-        const query = args.query.normalize("NFC").toLowerCase();
-        const matches = (text: string): boolean => text.toLowerCase().includes(query);
-        const selected = new Set<string>();
-        // Concurrent assertions remain searchable even if their entity declaration
-        // was observed-removed; recall must not invent replacement declarations.
-        for (const assertion of graph.assertions) {
-          if (assertion.kind === "entity.add") {
-            if (matches(assertion.data.name) || matches(assertion.data.entityType)) selected.add(assertion.data.name);
-          } else if (assertion.kind === "observation.add") {
-            if (matches(assertion.data.entity) || matches(assertion.data.text)) selected.add(assertion.data.entity);
-          } else if (matches(assertion.data.from) || matches(assertion.data.to) || matches(assertion.data.relationType)) {
-            selected.add(assertion.data.from);
-            selected.add(assertion.data.to);
-          }
-        }
-        return selectedGraph(graph, selected);
+        const ranked = rankEntities(graph, args.query, args.limit);
+        const result = selectedGraph(graph, new Set(ranked));
+        const rank = new Map(ranked.map((name, index) => [name, index]));
+        const position = (name: string): number => rank.get(name) ?? ranked.length;
+        return { ...result, entities: result.entities.toSorted((left, right) => position(left.name) - position(right.name)) };
       }
       case "open_nodes": {
         const args = toolSchemas.open_nodes.parse(arguments_);

@@ -153,7 +153,8 @@ in {
   # No plugin is fetched from the npm registry at startup: native V2 plugins
   # come from ~/.config/opencode/plugins/ — env-protection.js is a repo file
   # layered with the config's hard dotenv-read policy, shell-timeout.js
-  # raises the shell tool's omitted-timeout default from 2 to 10 minutes, and
+  # raises the shell tool's omitted-timeout default from 2 to 10 minutes,
+  # memory-recall.js adds a memory digest to each session, and
   # whisperopencode-push.js is the Nix-built, bundled plugin file.
   # Run `opencode reload` after managed config, agent, skill, or MCP changes;
   # use `opencode service restart` only when reload cannot recover the service.
@@ -186,6 +187,7 @@ in {
 
     # Plugins (auto-loaded by OpenCode from ~/.config/opencode/plugins/)
     "opencode/plugins/env-protection.js".source = opencodeDir + "/plugins/env-protection.js";
+    "opencode/plugins/memory-recall.js".source = opencodeDir + "/plugins/memory-recall.js";
     "opencode/plugins/shell-timeout.js".source = opencodeDir + "/plugins/shell-timeout.js";
     "opencode/plugins/whisperopencode-push.js".source = "${whisperopencodePush}/whisperopencode-push.js";
 

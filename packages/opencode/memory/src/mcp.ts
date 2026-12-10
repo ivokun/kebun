@@ -14,7 +14,7 @@ const descriptions: Record<string, string> = {
   delete_observations: "Retract only currently observed matching scoped observation assertions.",
   remember: "Atomically ensure a scoped entity and add one curated observation. Supersedes names active observation IDs for a correction; provenance is required.",
   read_graph: "Read a complete scoped graph, including active assertion IDs, provenance, and type conflicts. Prefer search_nodes or open_nodes for recall.",
-  search_nodes: "Search entity names, types, and observations within one explicit scope; prefer this to full-graph recall.",
+  search_nodes: "Search entity names, types, and observations within one explicit scope; any word may match and the best matches come first (limit defaults to 10). Prefer this to full-graph recall.",
   open_nodes: "Read selected named entities and their internal relations within one explicit scope.",
 };
 
