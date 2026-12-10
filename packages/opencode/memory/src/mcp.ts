@@ -12,9 +12,10 @@ const descriptions: Record<string, string> = {
   delete_entities: "Retract only the currently observed assertions for scoped entities and their connected relations.",
   delete_relations: "Retract only currently observed matching scoped relation assertions.",
   delete_observations: "Retract only currently observed matching scoped observation assertions.",
-  remember: "Atomically ensure a scoped entity and add one curated observation. Supersedes names active observation IDs for a correction; provenance is required.",
+  remember: "Atomically ensure a scoped entity and add one curated observation. Supersedes names active observation IDs for a correction; provenance is required. Link it with relations: name an existing entity, give toType to create one here, or use scope#name for another scope.",
   read_graph: "Read a complete scoped graph, including active assertion IDs, provenance, and type conflicts. Prefer search_nodes or open_nodes for recall.",
   search_nodes: "Search entity names, types, and observations within one explicit scope; any word may match and the best matches come first (limit defaults to 10). Prefer this to full-graph recall.",
+  explore_graph: "Follow links from one entity across scopes, nearest first: direction in finds what depends on or mentions it, out finds what it points to. Derived edges are text mentions, not stated relations.",
   open_nodes: "Read selected named entities and their internal relations within one explicit scope.",
 };
 

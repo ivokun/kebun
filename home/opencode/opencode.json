@@ -62,6 +62,11 @@
       "effect": "allow"
     },
     {
+      "action": "memory_explore_graph",
+      "resource": "*",
+      "effect": "allow"
+    },
+    {
       "action": "browse_*",
       "resource": "*",
       "effect": "allow"

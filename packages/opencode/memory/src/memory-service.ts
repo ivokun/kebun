@@ -3,6 +3,7 @@ import { z } from "zod";
 import { MemoryError } from "./errors.js";
 import { reduceGraph, type MemoryGraph } from "./graph.js";
 import { LocalStore } from "./local-store.js";
+import { buildNetwork, explore, nodeKey, resolveRef } from "./network.js";
 import { rankEntities } from "./search.js";
 import { rejectSecrets } from "./secrets.js";
 import {
@@ -31,15 +32,21 @@ export const toolSchemas = {
   remember: z.strictObject({
     ...mutation, name: nameSchema, entityType: nameSchema, text: observationTextSchema,
     supersedes: z.array(uuidSchema).max(MAX_ARRAY_ITEMS).refine((ids) => new Set(ids).size === ids.length).optional(),
+    relations: z.array(z.strictObject({ to: nameSchema, relationType: nameSchema, toType: nameSchema.optional() })).max(20).optional(),
   }),
   read_graph: z.strictObject({ scope: scopeSchema }),
   search_nodes: z.strictObject({ scope: scopeSchema, query: z.string().min(1).max(1024),
     limit: z.number().int().min(1).max(50).default(10) }),
   open_nodes: z.strictObject({ scope: scopeSchema, names }),
+  explore_graph: z.strictObject({
+    scope: scopeSchema, name: nameSchema, direction: z.enum(["out", "in", "both"]).default("both"),
+    depth: z.number().int().min(1).max(4).default(1), relationType: nameSchema.optional(),
+    limit: z.number().int().min(1).max(100).default(25),
+  }),
 };
 export type ToolName = keyof typeof toolSchemas;
 export const toolNames = Object.keys(toolSchemas).filter((name): name is ToolName => name in toolSchemas);
-export const readOnlyTools = new Set<string>(["read_graph", "search_nodes", "open_nodes"]);
+export const readOnlyTools = new Set<string>(["read_graph", "search_nodes", "open_nodes", "explore_graph"]);
 const graphEntitySchema = z.strictObject({
   name: nameSchema, entityType: nameSchema.nullable(), observations: z.array(observationTextSchema), assertionIds: z.array(uuidSchema),
 });
@@ -50,7 +57,17 @@ export const graphSchema = z.strictObject({
   conflicts: z.array(z.strictObject({ entity: nameSchema, entityTypes: z.array(nameSchema).min(2), assertionIds: z.array(uuidSchema) })),
 });
 
+const nodeRefSchema = z.strictObject({ scope: scopeSchema, name: z.string() });
+const explorationSchema = z.strictObject({
+  nodes: z.array(nodeRefSchema.extend({
+    entityType: nameSchema.nullable(), observations: z.array(observationTextSchema), distance: z.number().int().nonnegative(),
+  }).strict()),
+  edges: z.array(z.strictObject({ from: nodeRefSchema, to: nodeRefSchema, relationType: nameSchema, derived: z.boolean() })),
+  truncated: z.boolean(),
+});
+
 export function validateToolResult(tool: ToolName, value: unknown): unknown {
+  if (tool === "explore_graph") return explorationSchema.parse(value);
   if (readOnlyTools.has(tool) || tool === "remember") return graphSchema.parse(value);
   if (tool === "create_entities") return z.array(graphEntitySchema).parse(value);
   if (tool === "create_relations") return z.array(graphRelationSchema).parse(value);
@@ -109,6 +126,14 @@ export class MemoryService {
       case "open_nodes": {
         const args = toolSchemas.open_nodes.parse(arguments_);
         return selectedGraph(reduceGraph(await this.store.readEvents(), args.scope), new Set(args.names));
+      }
+      case "explore_graph": {
+        const args = toolSchemas.explore_graph.parse(arguments_);
+        const network = buildNetwork(await this.store.readEvents());
+        const start = resolveRef(args.scope, args.name);
+        // A typo must not read as "nothing is linked to this".
+        if (!network.nodes.has(nodeKey(start))) throw new MemoryError("entity_not_found", 404, "No such entity in this scope.");
+        return explore(network, start, args);
       }
       case "create_entities": {
         const args = toolSchemas.create_entities.parse(arguments_);
@@ -198,7 +223,35 @@ export class MemoryService {
               kind: "observation.add", data: { entity: args.name, text: args.text, supersedes },
             }));
           }
-          return { events: additions, result: selectedGraph(reduceGraph([...existing, ...additions], args.scope), new Set([args.name])) };
+          const present = new Set(graph.entities.map((candidate) => candidate.name));
+          const linked = new Set(graph.relations.filter((relation) => relation.from === args.name)
+            .map((relation) => JSON.stringify([relation.to, relation.relationType])));
+          for (const { to, relationType, toType } of args.relations ?? []) {
+            const target = resolveRef(args.scope, to);
+            const local = target.scope === args.scope;
+            const name = local ? target.name : nodeKey(target);
+            if (local && name === args.name) throw new MemoryError("invalid_relation", 400, "An entity cannot be related to itself.");
+            const exists = local ? present.has(name)
+              : reduceGraph(existing, target.scope).entities.some((candidate) => candidate.name === target.name);
+            if (!exists) {
+              // Only an explicit type may create a target, so that a misspelled
+              // name fails instead of starting a second entity.
+              if (!local || toType === undefined) {
+                throw new MemoryError("entity_not_found", 400, "Relation target does not exist; correct it, or give toType to create it in this scope.");
+              }
+              additions.push(event(identity, args.scope, args.provenance, { kind: "entity.add", data: { name, entityType: toType } }));
+              present.add(name);
+            }
+            const key = JSON.stringify([name, relationType]);
+            if (linked.has(key)) continue;
+            linked.add(key);
+            additions.push(event(identity, args.scope, args.provenance, { kind: "relation.add", data: { from: args.name, to: name, relationType } }));
+          }
+          const updated = reduceGraph([...existing, ...additions], args.scope);
+          return { events: additions, result: {
+            ...selectedGraph(updated, new Set([args.name])),
+            relations: updated.relations.filter((relation) => relation.from === args.name),
+          } };
         });
       }
       case "delete_entities": {

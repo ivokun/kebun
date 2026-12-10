@@ -111,6 +111,25 @@ simply has no digest.
 Writes that look like they contain a credential fail with `secret_detected`.
 Reword and retry. The filter is a backstop, not a guarantee.
 
+### Links between entities
+
+`explore_graph` follows links from one entity, up to four steps, in either
+direction: `in` answers "what depends on this?". It spans every scope. Two kinds
+of edge exist:
+
+- **Stated:** stored relations, added with `remember`'s `relations` or
+  `create_relations`. To reach another scope the target is `scope#name`, for
+  example `project:pasal#nuc01`. `remember` rejects a target that does not exist
+  unless `toType` says to create it in the same scope.
+- **Derived (`mentions`):** any observation containing another entity's whole
+  name links to it. These are computed on read and never stored, so declaring a
+  component such as `Tailscale` links every existing fact that names it. Names
+  under 3 characters never link, nor names under 5 across scopes.
+
+Neither changes the event format, so older peers and servers replicate links
+unchanged. Deleting an entity does not retract links held in other scopes; they
+then lead to an entity with no facts.
+
 ## Identity
 
 These UUIDs are public identifiers, not credentials:
