@@ -189,7 +189,7 @@
     memorySync = {
       enable = true;
       enrollmentConfirmed = true;
-      url = "https://memory-sync.tetra-banded.ts.net";
+      irohEndpoint = "7be84c99006574d7a85127335301c32825b29e34fd62ccf59fa2234ffdbd2bec";
       tokenFile = "/home/ivokun/.local/share/kebun-memory-tokens/ume.token";
     };
     monitorsLua = ''
