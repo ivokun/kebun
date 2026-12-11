@@ -136,6 +136,14 @@ in {
       # account (packages/claude-account).
       claudeAccount
       inputs.luvus.packages.${system}.default
+      # Antigravity CLI (`agy`): meta7's first-choice subagent runner, on Luvus
+      antigravity-cli
+      # `luvus agent start --kind antigravity` runs a literal `antigravity`
+      # command, but the CLI only ships `agy`. Exec rather than symlink: Luvus
+      # identifies the agent by its process name, which must be `agy`.
+      (pkgs.writeShellScriptBin "antigravity" ''
+        exec ${lib.getExe antigravity-cli} "$@"
+      '')
       # Official Linux beta repackaged from Anthropic's .deb (packages/claude-desktop)
       (pkgs.callPackage ../packages/claude-desktop {})
       # rtk: CLI proxy that trims dev-command output to cut LLM token use
