@@ -235,6 +235,20 @@
     options = "compose:caps";
   };
 
+  # ─── Binary cache: substitute from ume (ADR-0022) ───
+  # ume serves its own store over the tailnet (hosts/ume/binary-cache.nix).
+  # These lists merge with core.nix's. priority=50 keeps cache.nixos.org
+  # (40) first, so ume only serves what upstream lacks: kebun's own builds.
+  # When ume is off, the short connect-timeout plus fallback makes a
+  # rebuild give up on it quickly and build locally. Host-scoped so ume
+  # never lists itself.
+  nix.settings = {
+    substituters = ["http://ume.tetra-banded.ts.net:5000?priority=50"];
+    trusted-public-keys = ["ume-1:63/WLpcDOas41+/rkNPL4wYo3pKVNBDz9l78a7CvRhA="];
+    connect-timeout = 3;
+    fallback = true;
+  };
+
   # NFS /mnt/tubeinas, rootless Docker and the home Snapper config live in
   # the shared networking/dev/snapper aspects (host-agnostic workstation
   # policy, both hosts need them). Storage/swap hardware facts stay here.

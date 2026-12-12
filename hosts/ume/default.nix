@@ -15,6 +15,7 @@
   imports = [
     ./hardware-configuration.nix
     ./backup.nix
+    ./binary-cache.nix
   ];
 
   # ─── AMD Radeon RX 9060 XT / Navi 44 (discrete dGPU, amdgpu) ───
