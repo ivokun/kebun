@@ -1,6 +1,6 @@
 # OpenCode Desktop — the Electron GUI, built from the same vendored upstream
 # source tree as the CLI (packages/opencode/opencode-v2.nix). Ported from
-# upstream's nix/desktop.nix (tag v2.2.6, re-checked against v2.4.5) with kebun adaptations:
+# upstream's nix/desktop.nix (tag v2.2.6, re-checked against v2.5.1) with kebun adaptations:
 #
 # - The bundled sidecar CLI is the vendored opencode derivation (its Nix
 #   wrapper), so the app runs the exact version the managed config targets and

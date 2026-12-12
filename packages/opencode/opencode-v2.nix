@@ -13,12 +13,12 @@
   wayland,
   writableTmpDirAsHomeHook,
 }: let
-  version = "2.4.5";
+  version = "2.5.1";
   src = fetchFromGitHub {
     owner = "anomalyco";
     repo = "opencode";
     tag = "v${version}";
-    hash = "sha256-PnQXm5mhKi014TBzIMDoiueihZO8Sk7FoP2S3Vlqk44=";
+    hash = "sha256-X+eH+8sXI22E69d5zDWLtISmPag/T/32Q8qt7euEM2c=";
   };
 
   # V2 is not packaged by the pinned nixpkgs revision. Keep upstream's Bun
@@ -73,9 +73,9 @@
     outputHashMode = "recursive";
     # Recomputed with the pinned Nix/Bun toolchain. Upstream's published
     # nix/hashes.json x86_64-linux value does not always match (v2.4.1's did,
-    # v2.2.6's and v2.4.5's did not), so recompute rather than copy on every
-    # bump.
-    outputHash = "sha256-mdDpx06d+ua9sjCe5WP1Y+e2CiO0ucWsORkNVeZ/+3g=";
+    # v2.2.6's, v2.4.5's and v2.5.1's did not), so recompute rather than copy
+    # on every bump.
+    outputHash = "sha256-DnYqeOBQPbAoC2X6xAHTzvKLSrX3ns3y6Asi9fpJAu8=";
   };
 in
   stdenvNoCC.mkDerivation (finalAttrs: {
@@ -92,7 +92,7 @@ in
       writableTmpDirAsHomeHook
     ];
 
-    # Upstream v2.4.5 pins Bun 1.4.4, which is the pinned nixpkgs Bun, so the
+    # Upstream v2.5.1 pins Bun 1.4.4, which is the pinned nixpkgs Bun, so the
     # version gate passes as-is. Keep the substitution so a local Bun drift
     # warns instead of aborting the build.
     postPatch = ''
