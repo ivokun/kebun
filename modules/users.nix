@@ -36,6 +36,11 @@
         ];
         shell = pkgs.fish;
 
+        # Start the user manager at boot and keep it after logout, so user
+        # services enabled for default.target (the Rex server,
+        # home/features/rex.nix) run after every reboot without a login.
+        linger = true;
+
         # Passwords stay mutable and are set interactively (`passwd ivokun`)
         # after installation; never place a reusable password in the Nix store.
         # A fresh account remains locked until that interactive step.
