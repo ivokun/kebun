@@ -85,6 +85,12 @@
     # Note: **/.git/objects was here once and silently broke repo backups —
     # never re-add anything under **/.git.
 
+    # Rootless Docker data root — container files owned by subordinate uids
+    # are unreadable to the backup user, so Borg exits 1 and the job never
+    # reaches rename/prune. Volumes are therefore NOT backed up: dump any
+    # that matter into the home directory.
+    **/.local/share/docker
+
     # Virtual environments
     **/venv
     **/.venv
