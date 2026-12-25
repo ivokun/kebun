@@ -5,9 +5,5 @@
 # user wrapper on nixpkgs' V1 package.
 final: _prev: {
   opencode = final.callPackage ../packages/opencode/opencode-v2.nix {};
-  # The pinned nixpkgs carries Electron 44, so the desktop build no longer
-  # vendors its own Electron derivation.
-  opencode-desktop = final.callPackage ../packages/opencode/opencode-desktop.nix {
-    electron = final.electron_44-bin;
-  };
+  opencode-desktop = final.callPackage ../packages/opencode/opencode-desktop.nix {};
 }

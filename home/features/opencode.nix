@@ -133,7 +133,7 @@ in {
   # Deploys opencode agent configs, prompts, skills, plugins, and MCP servers
   # to ~/.config/opencode/ via home-manager.
   #
-  # The managed wrapper pins OpenCode to pkgs.opencode (currently 2.5.1),
+  # The managed wrapper pins OpenCode to pkgs.opencode (currently 2.6.7),
   # disables self-updates, and
   # strips ambient GitHub credentials before plugins or tools run. Its exact
   # store bin is prepended to PATH so ~/.opencode/bin or mise cannot shadow it.
@@ -164,8 +164,8 @@ in {
     # absolute gh path inside opencode-github-mcp.
     pkgs.gh
     managedOpencode
-    # The Electron GUI; bundles the vendored CLI as its sidecar service and
-    # ships with the desktop auto-updater disabled at source.
+    # The native Rust/Rune GUI; bundles the vendored CLI as its sidecar
+    # service. Its updater disables itself when run from the Nix store.
     pkgs.opencode-desktop
     opencodePkgs.opencode-excalidraw-mcp
     opencodePkgs.opencode-github-mcp

@@ -1,207 +1,64 @@
-# OpenCode Desktop — the Electron GUI, built from the same vendored upstream
-# source tree as the CLI (packages/opencode/opencode-v2.nix). Ported from
-# upstream's nix/desktop.nix (tag v2.2.6, re-checked against v2.5.1) with kebun adaptations:
+# OpenCode Desktop: the native Rust/Rune GUI that replaced Electron in 2.6.
 #
-# - The bundled sidecar CLI is the vendored opencode derivation (its Nix
-#   wrapper), so the app runs the exact version the managed config targets and
-#   the sidecar keeps ripgrep PATH, Wayland libraries, and the parcel watcher
-#   override. makeBinaryWrapper emits a native ELF, so upstream's afterPack
-#   architecture check still inspects it.
-# - A package.json stub is staged beside the CLI because upstream's
-#   script/build.ts reads its version to stamp resources/opencode-cli.version.
-# - The desktop auto-updater is disabled at source, like nixpkgs' V1
-#   packaging: electron-updater would download and exec an upstream-packaged
-#   app that is not patched for NixOS. Updates happen through this repository.
-# - electron-builder unpacks native .node modules (the @lydell/node-pty
-#   binding is externalized by electron-vite and dlopened at runtime).
-# - The desktop's client falls back to the unsuffixed service.json, but the
-#   managed CLI runs channel "prod" and registers service-prod.json
-#   (packages/cli/src/services/service-config.ts, filename()). Both discovery
-#   paths are pointed at the channel-resolved file the CLI writes.
+# This is upstream's own nix/desktop.nix, taken from the same pinned source as
+# the CLI (packages/opencode/opencode-v2.nix), so a version bump needs no
+# desktop hashes as long as upstream's nix/hashes.json is current at that tag
+# (Cargo git, Zig and Ghostty sources). It can lag the lockfile; corrections go
+# in `cargoGit` below.
+#
+# What upstream's file already covers, and kebun used to patch in by hand:
+# - the managed CLI is bundled as the sidecar;
+# - service discovery reads the prod channel's service-prod.json;
+# - the updater disables itself when running from /nix/store.
+#
+# The browser pane and Office previews download FHS binaries at runtime. They
+# need programs.nix-ld with passthru.nixLdLibraries (modules/aspects/dev.nix).
 {
+  callPackage,
   lib,
-  stdenv,
-  stdenvNoCC,
-  bun,
-  nodejs,
-  electron,
-  makeWrapper,
-  writableTmpDirAsHomeHook,
-  autoPatchelfHook,
-  copyDesktopItems,
-  makeDesktopItem,
   opencode,
 }: let
-  # The desktop's client falls back to the unsuffixed service.json, but the
-  # managed CLI runs channel "prod" and registers the channel-scoped
-  # service-prod.json (packages/cli/src/services/service-config.ts,
-  # filename()). Discovery then always reports "missing": ensure() keeps
-  # spawning serve contenders that recognize the incumbent on the prod port
-  # and exit 0 — the client doubles its spawn delay forever and never logs
-  # "ready", so the window opens but never gets server credentials. Point
-  # discovery at the same channel-resolved file the CLI writes;
-  # import.meta.env.OPENCODE_CHANNEL is baked by electron-vite from the
-  # same build channel as the CLI's own define.
-  channelRegistrationFile = ''    path.join(
-          process.env.XDG_STATE_HOME ?? path.join(app.getPath("home"), ".local", "state"),
-          "opencode",
-          ["latest", "dev", "beta", "next"].includes(CHANNEL)
-            ? "service.json"
-            : "service-" + CHANNEL.replace(/[^a-zA-Z0-9._-]/g, "-") + ".json",
-        )'';
+  upstream = (lib.importJSON "${opencode.src}/nix/hashes.json").desktop;
+  # v2.6.7's hashes.json still lists the previous rune commit. Keys are
+  # "<repo>#<rev>" from packages/desktop/Cargo.lock; drop entries on a bump
+  # unless the build reports a mismatch against the all-A fake hash.
+  cargoGit = {
+    "https://github.com/anomalyco/rune#591bc516d500b169855c176a50eab40f38c11dec" = "sha256-uohehumJeJS1fUV3nCdQYwJjmxa/8ZgfVw/RaGyNfJ0=";
+  };
+  # The app only runs engine downloads whose SHA-256 was compiled in. Upstream's
+  # release workflow sets these pins but its Nix file does not, so without them
+  # both panes report the engine as not published. Take the hashes of the
+  # linux-x64-wrapper, linux-x64-cef and (office) linux-x64 targets from
+  #   https://opencode.ai/update/api/latest/{browser,office}-engine/opencode
+  # where `version` ends in the revision the source asks for (else look in
+  # metadata.history).
+  engines = {
+    browserRevision = "76"; # 158.0.7-76
+    browserWrapper = "6105ec8794f4f1d6c1646642d737b054f9a3b420ad5b4ca73c4c6e343fa4ef6d";
+    browserCef = "ee19d19d4f5c6d23def5fd7f10172f4717e8cbbd84196ebdc5eaba1ddf1af5b1";
+    officeRevision = "15"; # 0.5.1-15
+    office = "114816a21c5b99a537e521e158a3afeb18ca7344408c4c2cba43abd99a9cdc98";
+  };
 in
-  stdenvNoCC.mkDerivation (finalAttrs: {
-    pname = "opencode-desktop";
-    inherit (opencode) version src node_modules;
-
-    nativeBuildInputs =
-      [
-        bun
-        nodejs # for patchShebangs node_modules
-        makeWrapper
-        writableTmpDirAsHomeHook
-      ]
-      ++ lib.optionals stdenvNoCC.hostPlatform.isLinux [
-        autoPatchelfHook
-        copyDesktopItems
-      ];
-
-    buildInputs = lib.optionals stdenvNoCC.hostPlatform.isLinux [
-      (lib.getLib stdenv.cc.cc)
-    ];
-    # The musl prebuilts ship libc.musl-*.so.1 SONAMEs that autoPatchelfHook
-    # cannot resolve on glibc systems; they are not loaded at runtime there.
-    autoPatchelfIgnoreMissingDeps = ["libc.musl-x86_64.so.1"];
-
-    desktopItems = lib.optional stdenvNoCC.hostPlatform.isLinux (makeDesktopItem {
-      name = "ai.opencode.desktop";
-      desktopName = "OpenCode";
-      exec = "opencode-desktop %U";
-      icon = "ai.opencode.desktop";
-      # Electron derives the X11 WM_CLASS from app.name — "OpenCode" on prod.
-      startupWMClass = "OpenCode";
-      categories = ["Development"];
-      mimeTypes = ["x-scheme-handler/opencode"];
-    });
-
+  (callPackage "${opencode.src}/nix/desktop.nix" {
+    inherit opencode;
+    desktopHashes = upstream // {cargoGit = upstream.cargoGit // cargoGit;};
+  }).overrideAttrs (prev: {
     env =
-      opencode.env
+      prev.env
       // {
-        ELECTRON_SKIP_BINARY_DOWNLOAD = "1";
+        OPENCODE_BROWSER_ENGINE_TRUST = "sha256:${engines.browserWrapper}";
+        OPENCODE_BROWSER_CEF_TRUST = "sha256:${engines.browserCef}";
+        OPENCODE_OFFICE_ENGINE_TRUST = "sha256:${engines.office}";
       };
-
+    # A pin for another revision builds fine but leaves the panes dead.
     postPatch =
-      # NOTE: Relax Bun version check to be a warning instead of an error
-      ''
-        substituteInPlace packages/script/src/index.ts \
-          --replace-fail 'throw new Error(`This script requires bun@''${expectedBunVersionRange}' \
-                         'console.warn(`Warning: This script requires bun@''${expectedBunVersionRange}'
-
-        # The desktop auto-updater would download and run an upstream binary
-        # that is not patched for NixOS. Disable it at source. v2.4.5 keeps
-        # the updater in the gui-plugins package; `enabled` is the predicate
-        # that gates the electron-updater import and every check/install
-        # action, so forcing it false takes upstream's own opt-out path.
-        substituteInPlace packages/gui-plugins/src/updater/main.ts \
-          --replace-fail 'const enabled = build.packaged' \
-                         'const enabled = false'
-      ''
-      # https://github.com/electron/electron/issues/31121 — app.asar is passed
-      # as a flag to a non-standard location, so process.resourcesPath does
-      # not point at the app resources.
-      + lib.optionalString stdenvNoCC.hostPlatform.isLinux ''
-        substituteInPlace \
-          packages/desktop/src/main/windows/appearance.ts \
-          packages/desktop/src/main/windows/early.ts \
-          packages/desktop/src/main/service/desktop-cli.ts \
-          packages/desktop/src/main/service/sidecar-probe.ts \
-          --replace-fail "process.resourcesPath" "'$out/opt/opencode-desktop/resources'"
-        # Since v2.4 the file has two `: undefined` arms; only the trailing
-        # non-local channel fallback of serviceFile() is the discovery path
-        # (re-indented upstream in v2.4.5, so the pattern is whitespace-exact).
-        substituteInPlace packages/desktop/src/main/service/background-service.ts \
-          --replace-fail '"service-local.json",
-              )
-            : undefined' '"service-local.json",
-              )
-            : ${channelRegistrationFile}'
-        substituteInPlace packages/desktop/src/main/service/sidecar-probe.ts \
-          --replace-fail 'Service.discover({ version })' 'Service.discover({ version, file: ${channelRegistrationFile} })'
+      prev.postPatch
+      + ''
+        grep -qF 'const ENGINE_REVISION: u32 = ${engines.browserRevision};' \
+          crates/browser-pane/src/installer.rs \
+          && grep -qF 'const OFFICE_ENGINE_REVISION: u32 = ${engines.officeRevision};' \
+            features/office/src/engine/installer.rs \
+          || { echo "engine revision changed: update engines in packages/opencode/opencode-desktop.nix" >&2; exit 1; }
       '';
-
-    preBuild = ''
-      # Phases share one shell: capture the package dir before buildPhase's cd
-      # so installPhase can return to it regardless of where build left off.
-      desktopDir="$PWD/packages/desktop"
-
-      cp -r "${electron.dist}" $HOME/.electron-dist
-      chmod -R u+w $HOME/.electron-dist
-
-      cp -R ${finalAttrs.node_modules}/. .
-      patchShebangs node_modules
-      patchShebangs packages/*/node_modules
-    '';
-
-    buildPhase = ''
-      runHook preBuild
-
-      cd packages/desktop
-
-      # Stage the vendored CLI where upstream's script/build.ts looks for it:
-      # ../cli/dist/<getCurrentCli() package dir>, as an npm-style CLI package
-      # (bin/opencode plus a package.json whose version becomes
-      # resources/opencode-cli.version).
-      cli_package="$PWD/../cli/dist/cli-linux-x64-baseline"
-      mkdir -p "$cli_package/bin"
-      cp ${lib.getExe opencode} "$cli_package/bin/opencode"
-      echo '{"name":"@opencode/cli-linux-x64-baseline","version":"'"${finalAttrs.version}"'"}' > "$cli_package/package.json"
-
-      bun run build
-      npx electron-builder --dir \
-        --config electron-builder.config.ts \
-        --config.electronDist="$HOME/.electron-dist" \
-        --config.electronVersion="${electron.version}" \
-        --config.asarUnpack='**/*.node'
-
-      runHook postBuild
-    '';
-
-    installPhase = ''
-      runHook preInstall
-
-      cd "$desktopDir"
-      mkdir -p $out/opt/opencode-desktop
-      [ -d dist/linux-unpacked ] || {
-        echo "no electron-builder output dir found: dist/linux-unpacked" >&2
-        exit 1
-      }
-      cp -r dist/linux-unpacked/resources $out/opt/opencode-desktop/
-
-      for size in 32 64 128; do
-        install -Dm644 resources/icons/''${size}x''${size}.png \
-          "$out/share/icons/hicolor/''${size}x''${size}/apps/ai.opencode.desktop.png"
-      done
-      install -Dm644 resources/icons/128x128@2x.png \
-        "$out/share/icons/hicolor/256x256/apps/ai.opencode.desktop.png"
-      install -Dm644 resources/icons/icon.png \
-        "$out/share/icons/hicolor/512x512/apps/ai.opencode.desktop.png"
-      install -Dm644 resources/ai.opencode.desktop.metainfo.xml \
-        "$out/share/metainfo/ai.opencode.desktop.metainfo.xml"
-
-      makeWrapper ${lib.getExe electron} $out/bin/opencode-desktop \
-        --inherit-argv0 \
-        --set ELECTRON_FORCE_IS_PACKAGED 1 \
-        --add-flags $out/opt/opencode-desktop/resources/app.asar \
-        --add-flags "\''${NIXOS_OZONE_WL:+\''${WAYLAND_DISPLAY:+--ozone-platform-hint=auto --enable-features=WaylandWindowDecorations --enable-wayland-ime=true --wayland-text-input-version=3}}"
-
-      runHook postInstall
-    '';
-
-    meta = {
-      description = "OpenCode Desktop App";
-      homepage = "https://opencode.ai";
-      license = lib.licenses.mit;
-      mainProgram = "opencode-desktop";
-      platforms = ["x86_64-linux"];
-    };
   })

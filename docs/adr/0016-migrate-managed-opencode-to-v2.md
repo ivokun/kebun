@@ -218,6 +218,24 @@ accepted and build-verified migration, not a completed deployment.
   inotify backend. `mcp list` on a cold location still
   reports "No MCP servers configured" on its first call — upstream #54192,
   not a packaging regression.
+- 2026-12-25: bumped to 2.6.7, which replaces the Electron desktop with a
+  native Rust/Rune app. `opencode-desktop.nix` now calls upstream's
+  `nix/desktop.nix` from the pinned source instead of carrying Electron
+  packaging and source patches; the source is fetched with
+  `builtins.fetchTarball` so that import is not import-from-derivation.
+  Upstream's `hashes.json` was stale for the `rune` git dependency at this tag
+  and is corrected locally. Regression accepted from upstream: the CLI is
+  built with `--skip-web-ui`. The GUI's browser pane and Office previews are
+  glibc binaries downloaded at runtime, so `modules/aspects/dev.nix` enables
+  `programs.nix-ld` with the package's `nixLdLibraries`, and
+  `opencode-desktop.nix` compiles in their SHA-256 pins, which upstream's Nix
+  file omits (a bump must refresh them); the accepted cost of nix-ld is
+  that any unpatched binary can now start on the host. SQLite migrations in
+  2.6 are forward-only, so back up `~/.local/share/opencode` before the first
+  start; a rollback to 2.5.1 needs that copy. Isolated checks: the managed
+  agents resolve, all four local plugins load, MCP servers register, the
+  watcher uses inotify, and against a fake provider the dotenv guard blocks
+  the read and the memory digest reaches the model.
 - Date proposed: 2026-09-22
 - Date accepted: 2026-09-22
 - Proposed by: Ivokun

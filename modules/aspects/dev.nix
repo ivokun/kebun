@@ -35,6 +35,20 @@ in {
   # which the nix backend does not support yet).
   environment.sessionVariables.CARGO_BACKEND = "nix";
 
+  # OpenCode Desktop downloads its browser pane (CEF) and Office preview
+  # engines at runtime as ordinary glibc binaries, which need a loader at
+  # /lib64 plus these libraries. Side effect, accepted for that: any unpatched
+  # Linux binary can now start on the host. Keep the list to what OpenCode
+  # needs; prefer packaging or an FHS env for everything else.
+  programs.nix-ld = {
+    enable = true;
+    # v2.6.7's own list misses glib and expat, which libcef.so links, and
+    # libpulseaudio, which it dlopens for sound.
+    libraries =
+      pkgs.opencode-desktop.nixLdLibraries
+      ++ (with pkgs; [expat glib libpulseaudio]);
+  };
+
   environment.systemPackages = with pkgs; [
     # ─── C / C++ build toolchain ───
     # gcc is the host compiler; clang brings clangd and clang-format, which
