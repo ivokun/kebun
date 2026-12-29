@@ -977,6 +977,7 @@ in {
     -- `uwsm app --` prefix instead.
     o.exec_on_start("uwsm app -- omarchy-launch-shell")
     o.launch_on_start("fcitx5")
+    o.launch_on_start("steam-stream-window")
     -- Wallpaper stays swaybg (solid Rose Pine Dawn) until the Stage 5 theme
     -- engine lands.
     o.launch_on_start("swaybg -c '${palette.background}' -m solid_color")
