@@ -1,0 +1,513 @@
+namespace pi_desktop
+
+/// Maximum stderr lines retained by `StderrRing` (never parsed as protocol JSON).
+pub const STDERR_RING_MAX_LINES: u64 = 200u64
+/// Maximum total stderr bytes retained by `StderrRing`.
+pub const STDERR_RING_MAX_BYTES: u64 = 65_536u64
+
+/// Poll slices used by the background RPC worker loop.
+priv const STDOUT_POLL_NS: u64 = 10_000_000u64
+priv const STDERR_POLL_NS: u64 = 1_000_000u64
+priv const SHUTDOWN_STEP_NS: u64 = 50_000_000u64
+priv const SHUTDOWN_TIMEOUT_NS: u64 = 3_000_000_000u64
+
+/// Bounded diagnostics ring for Pi stderr output.
+pub struct StderrRing {
+    lines: Vec<str> = []
+    total_bytes: u64 = 0u64
+    dropped: u64 = 0u64
+}
+
+pub fn StderrRing.new() -> StderrRing {
+    StderrRing {}
+}
+
+pub fn StderrRing.push(mut r: StderrRing, line: str) {
+    let add_bytes = line.len()
+    r.lines.push(line.clone())
+    r.total_bytes += add_bytes
+    while r.lines.len() > STDERR_RING_MAX_LINES || (r.total_bytes > STDERR_RING_MAX_BYTES && r.lines.len() > 1u64) {
+        let removed = r.lines[0u64].len()
+        let _ = try {
+            let _ = r.lines.remove(0u64)?
+            ()
+        } catch {
+            _ => ()
+        }
+        if removed <= r.total_bytes { r.total_bytes -= removed } else { r.total_bytes = 0u64 }
+        r.dropped += 1u64
+    }
+}
+
+pub fn StderrRing.len(r: StderrRing) -> u64 {
+    r.lines.len()
+}
+
+pub fn StderrRing.dropped(r: StderrRing) -> u64 {
+    r.dropped
+}
+
+/// Handle for driving a background `pi --mode rpc` worker over lock-free channels.
+///
+/// Wakeup strategy: Blood v0.0.26's `std.sys` does not expose a pure-Blood
+/// `pipe()`/`eventfd()` constructor without custom C FFI. Callers pair
+/// `try_recv()` / `drain_into()` with `ui.app.Runner`'s `sh.every("rpc", ...)`
+/// poll timer (e.g. 16 ms) or block off-UI with `recv_timeout()`.
+pub struct RpcClient {
+    pub tx: std.sync.Channel<RpcCommand>
+    pub rx: std.sync.Channel<RpcInbound>
+    next_id: u64 = 0u64
+}
+
+pub fn RpcClient.new() -> RpcClient {
+    RpcClient {
+        tx: std.sync.Channel.unbounded<RpcCommand>()
+        rx: std.sync.Channel.unbounded<RpcInbound>()
+        next_id: 0u64
+    }
+}
+
+/// Allocates a unique monotonic request ID (`"req-1"`, `"req-2"`, ...).
+pub fn RpcClient.next_req_id(mut c: RpcClient) -> str {
+    c.next_id += 1u64
+    "req-${c.next_id}"
+}
+
+/// Enqueues an outbound RPC command. Returns `false` if the worker channel closed.
+pub fn RpcClient.send(c: RpcClient, move cmd: RpcCommand) -> bool {
+    match c.tx.send(move cmd) {
+        .Ok { .. } => true
+        .Err { .. } => false
+    }
+}
+
+/// Non-blocking pop of the next inbound event/response.
+pub fn RpcClient.try_recv(c: RpcClient) -> Option<RpcInbound> {
+    match c.rx.try_recv() {
+        .Ok { value } => .Some(value)
+        .Err { .. } => .None
+    }
+}
+
+/// Waits up to `timeout_ns` for the next inbound event/response.
+pub fn RpcClient.recv_timeout(c: RpcClient, timeout_ns: u64) -> Option<RpcInbound> {
+    match c.rx.recv_timeout(timeout_ns) {
+        .Ok { value } => .Some(value)
+        .Err { .. } => .None
+    }
+}
+
+/// Drains all currently queued inbound events into `out`, returning the count moved.
+pub fn RpcClient.drain_into(c: RpcClient, mut out: Vec<RpcInbound>) -> u64 {
+    let count: u64 = 0u64
+    loop {
+        match c.rx.try_recv() {
+            .Ok { value } => {
+                out.push(value)
+                count += 1u64
+            }
+            .Err { .. } => break
+        }
+    }
+    count
+}
+
+/// Requests orderly shutdown (stdin EOF -> wait -> abort fallback).
+pub fn RpcClient.request_shutdown(c: RpcClient) {
+    let _ = c.tx.send(.Shutdown)
+    c.tx.close()
+}
+
+/// Releases both channels after the RPC worker task has been joined.
+pub fn RpcClient.close(move c: RpcClient) {
+    let RpcClient { tx, rx, .. } = move c
+    std.sync.Channel.release(move tx)
+    std.sync.Channel.release(move rx)
+}
+
+priv fn exit_to_inbound(exit: std.sys.Exit) -> RpcInbound {
+    match exit {
+        .Code { code } => .ProcessExited {
+            code: .Some(code)
+            signal: .None
+            summary: "exited with code ${code}"
+        }
+        .Signal { number } => .ProcessExited {
+            code: .None
+            signal: .Some(number.to_i32())
+            summary: "terminated by signal ${number}"
+        }
+        .Unknown => .ProcessExited {
+            code: .None
+            signal: .None
+            summary: "exited with unknown status"
+        }
+    }
+}
+
+priv fn emit_stdout_chunk(
+    rx: std.sync.Channel<RpcInbound>,
+    mut framer: JsonlFramer,
+    chunk: [u8],
+) {
+    let lines = framer.push_bytes(chunk)
+    let i: u64 = 0u64
+    while i < lines.len() {
+        let ev = decode_inbound(lines[i])
+        let _ = rx.send(ev)
+        i += 1u64
+    }
+}
+
+priv fn emit_stderr_chunk(
+    rx: std.sync.Channel<RpcInbound>,
+    mut framer: JsonlFramer,
+    mut ring: StderrRing,
+    chunk: [u8],
+) {
+    let lines = framer.push_bytes(chunk)
+    let i: u64 = 0u64
+    while i < lines.len() {
+        let line = lines[i].clone()
+        ring.push(line.clone())
+        let _ = rx.send(.StderrLine { line })
+        i += 1u64
+    }
+}
+
+priv fn drain_remaining_pipes(
+    mut child: std.sys.IoChild,
+    rx: std.sync.Channel<RpcInbound>,
+    mut out_framer: JsonlFramer,
+    mut err_framer: JsonlFramer,
+    mut stderr_ring: StderrRing,
+) {
+    let out_buf = std.bytes.Bytes.new()
+    let err_buf = std.bytes.Bytes.new()
+    let rounds: u64 = 0u64
+    while rounds < 8u64 {
+        let got_any = false
+        out_buf.clear()
+        let out_n = try {
+            child.read_stdout_within(mut out_buf, 1_000_000u64)?
+        } catch {
+            _ => 0u64
+        }
+        if out_n > 0u64 {
+            got_any = true
+            emit_stdout_chunk(rx, mut out_framer, out_buf.view_of())
+        }
+        err_buf.clear()
+        let err_n = try {
+            child.read_stderr_within(mut err_buf, 1_000_000u64)?
+        } catch {
+            _ => 0u64
+        }
+        if err_n > 0u64 {
+            got_any = true
+            emit_stderr_chunk(rx, mut err_framer, mut stderr_ring, err_buf.view_of())
+        }
+        if !got_any { break }
+        rounds += 1u64
+    }
+    if out_framer.flush_remainder() is .Some(rem) {
+        let _ = rx.send(.ProtocolError { reason: "truncated stdout line at EOF", raw_line: rem })
+    }
+    if err_framer.flush_remainder() is .Some(rem) {
+        stderr_ring.push(rem.clone())
+        let _ = rx.send(.StderrLine { line: rem })
+    }
+}
+
+priv fn is_transient_read_err(err: std.sys.IoError) -> bool {
+    match err.kind {
+        .TimedOut => true
+        .WouldBlock => true
+        .Other { code } => code == std.os.EINTR
+        _ => false
+    }
+}
+
+/// Long-lived RPC worker meant to run inside a `PoolTasks` `scope { fork { ... } }`.
+///
+/// Spawns `pi_bin` with `args` in `cwd`, continuously pumps stdout and stderr
+/// so neither pipe can stall Pi, forwards encoded commands on stdin, supports
+/// clean live respawn on `RpcCommand.Restart`, and on `RpcCommand.Shutdown`
+/// (or channel close) closes stdin and waits up to `SHUTDOWN_TIMEOUT_NS`
+/// before falling back to `abort()`.
+pub fn run_rpc_worker(
+    tx: std.sync.Channel<RpcCommand>,
+    rx: std.sync.Channel<RpcInbound>,
+    pi_bin: str,
+    args: Vec<str>,
+    cwd: str,
+) needs { std.sys.Process, std.sys.Clock } {
+    let current_args = args.clone()
+    let out_buf = std.bytes.Bytes.new()
+    let err_buf = std.bytes.Bytes.new()
+
+    loop {
+        let cmd = std.sys.Command {
+            program: pi_bin.clone()
+            args: current_args.clone()
+            cwd: cwd.clone()
+            stdout: .Capture
+            stderr: .Capture
+            timeout_ns: 0u64
+        }
+        let spawn_err = ""
+        let child_opt: Option<std.sys.IoChild> = try {
+            .Some(std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped())?)
+        } catch {
+            err => {
+                spawn_err = "${err}"
+                .None
+            }
+        }
+        let child = match child_opt {
+            .Some(c) => c
+            .None => {
+                let _ = rx.send(.ProcessExited {
+                    code: .None
+                    signal: .None
+                    summary: "failed to spawn pi RPC process: ${spawn_err}"
+                })
+                let do_restart = false
+                loop {
+                    match tx.recv_timeout(50_000_000u64) {
+                        .Ok { value } => match value {
+                            .Restart { args: next_args } => {
+                                current_args = next_args
+                                do_restart = true
+                                break
+                            }
+                            .Shutdown => {
+                                rx.close()
+                                return
+                            }
+                            _ => {}
+                        }
+                        .Err { error: ch_err } => match ch_err {
+                            .Closed => {
+                                rx.close()
+                                return
+                            }
+                            .Timeout => {}
+                        }
+                    }
+                }
+                if do_restart { continue }
+                rx.close()
+                return
+            }
+        }
+
+        let out_framer = JsonlFramer.new()
+        let err_framer = JsonlFramer.new()
+        let stderr_ring = StderrRing.new()
+
+        let want_shutdown = false
+        let want_restart = false
+        let exited_opt: Option<std.sys.Exit> = .None
+
+        loop {
+            // 1. Flush any queued outbound commands.
+            loop {
+                match tx.try_recv() {
+                    .Ok { value } => {
+                        match value {
+                            .Shutdown => {
+                                want_shutdown = true
+                                break
+                            }
+                            .Restart { args: next_args } => {
+                                current_args = next_args
+                                want_restart = true
+                                break
+                            }
+                            other => {
+                                let encoded = encode_command(other)
+                                if encoded != "" {
+                                    let wrote = try {
+                                        child.write_all(encoded)?
+                                        true
+                                    } catch {
+                                        _ => false
+                                    }
+                                    if !wrote {
+                                        break
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    .Err { error } => {
+                        match error {
+                            .Empty => break
+                            .Closed => {
+                                want_shutdown = true
+                                break
+                            }
+                        }
+                    }
+                }
+            }
+
+            if want_shutdown || want_restart { break }
+
+            // 2. Continuously pump stdout (10 ms wait keeps CPU idle and latency low).
+            //    `read_stdout_within` fails `IoKind.TimedOut` on every idle tick; ignore
+            //    timeouts, WouldBlock, and EINTR so an idle Pi child stays alive.
+            out_buf.clear()
+            let out_eof = false
+            let out_fatal_err = false
+            let out_n = try {
+                let n = child.read_stdout_within(mut out_buf, STDOUT_POLL_NS)?
+                if n == 0u64 { out_eof = true }
+                n
+            } catch {
+                err => {
+                    if !is_transient_read_err(err) {
+                        out_fatal_err = true
+                    }
+                    0u64
+                }
+            }
+            if out_n > 0u64 {
+                emit_stdout_chunk(rx, mut out_framer, out_buf.view_of())
+            }
+
+            // 3. Continuously pump stderr so Pi can never stall on a full stderr pipe.
+            err_buf.clear()
+            let err_n = try {
+                child.read_stderr_within(mut err_buf, STDERR_POLL_NS)?
+            } catch {
+                err => {
+                    let _ = is_transient_read_err(err)
+                    0u64
+                }
+            }
+            if err_n > 0u64 {
+                emit_stderr_chunk(rx, mut err_framer, mut stderr_ring, err_buf.view_of())
+            }
+
+            // 4. Detect unexpected child exit. Only treat EOF as stream end once
+            //    `try_wait()` confirms the child exited (or a non-transient error occurred).
+            let waited = try {
+                child.try_wait()?
+            } catch {
+                _ => .None
+            }
+            if waited is .Some(ex) {
+                exited_opt = .Some(ex)
+                break
+            }
+            if out_fatal_err {
+                break
+            }
+            if out_eof {
+                std.sys.Clock.sleep(std.time.nanos(STDOUT_POLL_NS))
+            }
+        }
+
+        // Orderly shutdown: close stdin so Pi flushes and exits cleanly.
+        if exited_opt is .None {
+            child.close_stdin()
+            let waited_ns: u64 = 0u64
+            while waited_ns < SHUTDOWN_TIMEOUT_NS {
+                out_buf.clear()
+                let out_n = try {
+                    child.read_stdout_within(mut out_buf, 1_000_000u64)?
+                } catch {
+                    _ => 0u64
+                }
+                if out_n > 0u64 {
+                    emit_stdout_chunk(rx, mut out_framer, out_buf.view_of())
+                }
+                err_buf.clear()
+                let err_n = try {
+                    child.read_stderr_within(mut err_buf, 1_000_000u64)?
+                } catch {
+                    _ => 0u64
+                }
+                if err_n > 0u64 {
+                    emit_stderr_chunk(rx, mut err_framer, mut stderr_ring, err_buf.view_of())
+                }
+                let status = try {
+                    child.wait_within(SHUTDOWN_STEP_NS)?
+                } catch {
+                    _ => .None
+                }
+                if status is .Some(ex) {
+                    exited_opt = .Some(ex)
+                    break
+                }
+                waited_ns += SHUTDOWN_STEP_NS
+            }
+        }
+
+        drain_remaining_pipes(mut child, rx, mut out_framer, mut err_framer, mut stderr_ring)
+
+        match exited_opt {
+            .Some(ex) => {
+                let final_ex = try {
+                    child.close_exit()?
+                } catch {
+                    _ => ex
+                }
+                if !want_restart {
+                    let _ = rx.send(exit_to_inbound(final_ex))
+                }
+            }
+            .None => {
+                child.abort()
+                if !want_restart {
+                    let _ = rx.send(.ProcessExited {
+                        code: .None
+                        signal: .None
+                        summary: "aborted after orderly shutdown timeout"
+                    })
+                }
+            }
+        }
+
+        if want_restart {
+            continue
+        }
+        if want_shutdown {
+            rx.close()
+            return
+        }
+
+        // Unexpected child exit: stay alive awaiting either Restart or Shutdown.
+        let do_restart = false
+        loop {
+            match tx.recv_timeout(50_000_000u64) {
+                .Ok { value } => match value {
+                    .Restart { args: next_args } => {
+                        current_args = next_args
+                        do_restart = true
+                        break
+                    }
+                    .Shutdown => {
+                        rx.close()
+                        return
+                    }
+                    _ => {}
+                }
+                .Err { error: ch_err } => match ch_err {
+                    .Closed => {
+                        rx.close()
+                        return
+                    }
+                    .Timeout => {}
+                }
+            }
+        }
+        if do_restart {
+            continue
+        }
+        rx.close()
+        return
+    }
+}

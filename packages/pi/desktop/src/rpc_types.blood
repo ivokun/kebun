@@ -1,0 +1,162 @@
+namespace pi_desktop
+
+/// How a prompt submitted while streaming should be queued by Pi.
+@derive(Copy, Eq, Show)
+pub enum StreamingBehavior {
+    Steer
+    FollowUp
+}
+
+/// Typed outbound commands sent to `pi --mode rpc` on stdin.
+pub enum RpcCommand {
+    Prompt { id: str, message: str, streaming_behavior: Option<StreamingBehavior> = .None }
+    Steer { id: str, message: str }
+    FollowUp { id: str, message: str }
+    Abort { id: str }
+    ClearQueue { id: str }
+    NewSession { id: str, parent_session: Option<str> = .None }
+    SwitchSession { id: str, session_path: str }
+    SetSessionName { id: str, name: str }
+    GetState { id: str }
+    GetMessages { id: str }
+    GetAvailableModels { id: str }
+    SetModel { id: str, provider: str, model_id: str }
+    GetAvailableThinkingLevels { id: str }
+    SetThinkingLevel { id: str, level: str }
+    GetSessionStats { id: str }
+    Compact { id: str, custom_instructions: Option<str> = .None }
+    Bash { id: str, command: str, exclude_from_context: bool = false }
+    AbortBash { id: str }
+    ExtUiValue { id: str, value: str }
+    ExtUiConfirm { id: str, confirmed: bool }
+    ExtUiCancel { id: str }
+    /// Signals the RPC worker to restart the Pi subprocess with new CLI arguments.
+    Restart { args: Vec<str> }
+    /// Signals the RPC worker to close stdin and perform an orderly shutdown.
+    Shutdown
+}
+
+/// Typed `extension_ui_request` payloads from Pi extensions.
+pub enum ExtUiKind {
+    Select { id: str, title: str, options: Vec<str>, timeout_ms: Option<u64> }
+    Confirm { id: str, title: str, message: str, timeout_ms: Option<u64> }
+    Input { id: str, title: str, placeholder: str, timeout_ms: Option<u64> }
+    Editor { id: str, title: str, prefill: str, timeout_ms: Option<u64> }
+    Notify { id: str, message: str, notify_type: str }
+    SetStatus { id: str, status_key: str, status_text: Option<str> }
+    SetWidget { id: str, widget_key: str, widget_lines: Option<Vec<str>>, widget_placement: str }
+    SetTitle { id: str, title: str }
+    SetEditorText { id: str, text: str }
+    Unknown { id: str, method: str, raw_json: str }
+}
+
+/// Typed inbound records decoded from Pi stdout plus subprocess lifecycle events.
+pub enum RpcInbound {
+    Response { id: str, command: str, success: bool, error: str, data_json: str }
+    AgentStart
+    AgentEnd { will_retry: bool }
+    AgentSettled { aborted: bool }
+    TurnStart
+    TurnEnd { message_json: str, tool_results_json: str }
+    MessageStart { role: str, message_json: str }
+    MessageEnd { role: str, message_json: str }
+    TextStart { content_index: u64 }
+    TextDelta { content_index: u64, delta: str }
+    TextEnd { content_index: u64, content: str }
+    ThinkingStart { content_index: u64 }
+    ThinkingDelta { content_index: u64, delta: str }
+    ThinkingEnd { content_index: u64, content: str }
+    ToolCallStart { content_index: u64, call_id: str, tool_name: str }
+    ToolCallDelta { content_index: u64, delta: str }
+    ToolCallEnd { content_index: u64, call_id: str, tool_name: str, args_json: str }
+    ToolExecStart { tool_call_id: str, tool_name: str, args_json: str }
+    ToolExecUpdate { tool_call_id: str, tool_name: str, partial_result_json: str }
+    ToolExecEnd { tool_call_id: str, tool_name: str, result_json: str, is_error: bool, duration_ms: Option<u64> }
+    QueueUpdate { steering: Vec<str>, follow_up: Vec<str> }
+    CompactionStart { reason: str }
+    CompactionEnd { reason: str, aborted: bool, will_retry: bool, error_message: str, summary: str }
+    AutoRetryStart { attempt: u64, max_attempts: u64, delay_ms: u64, error_message: str }
+    AutoRetryEnd { success: bool, attempt: u64, final_error: str }
+    BashExecUpdate { id: str, delta: str }
+    SessionInfoChanged { name: Option<str> }
+    ThinkingLevelChanged { level: str }
+    ExtensionError { extension_path: str, event: str, error: str }
+    ExtUiRequest { req: ExtUiKind }
+    UnknownEvent { event_type: str, raw_json: str }
+    StderrLine { line: str }
+    ProcessExited { code: Option<u8>, signal: Option<i32>, summary: str }
+    ProtocolError { reason: str, raw_line: str }
+}
+
+/// Decoded model metadata returned by `get_state`, `set_model`, and `get_available_models`.
+pub struct ModelInfo {
+    pub id: str
+    pub name: str
+    pub provider: str
+    pub api: str
+    pub reasoning: bool
+    pub context_window: u64
+    pub max_tokens: u64
+}
+
+/// Decoded `get_state` response payload.
+pub struct SessionState {
+    pub model: Option<ModelInfo>
+    pub thinking_level: str
+    pub is_streaming: bool
+    pub is_compacting: bool
+    pub steering_mode: str
+    pub follow_up_mode: str
+    pub session_file: str
+    pub session_id: str
+    pub session_name: str
+    pub auto_compaction_enabled: bool
+    pub message_count: u64
+    pub pending_message_count: u64
+}
+
+/// Decoded `get_session_stats` response payload.
+pub struct SessionStats {
+    pub session_file: str
+    pub session_id: str
+    pub user_messages: u64
+    pub assistant_messages: u64
+    pub tool_calls: u64
+    pub tool_results: u64
+    pub total_messages: u64
+    pub input_tokens: u64
+    pub output_tokens: u64
+    pub cache_read_tokens: u64
+    pub cache_write_tokens: u64
+    pub total_tokens: u64
+    pub cost: f64
+    pub has_context_usage: bool
+    pub context_tokens: Option<u64>
+    pub context_window: u64
+    pub context_percent: Option<f64>
+}
+
+/// Summary of a single tool call inside an assistant history message.
+pub struct ToolCallSummary {
+    pub id: str
+    pub name: str
+    pub args_json: str
+}
+
+/// Decoded message entry from `get_messages`.
+pub struct ChatHistoryMessage {
+    pub role: str
+    pub text: str
+    pub thinking: str
+    pub tool_calls: Vec<ToolCallSummary>
+    pub is_error: bool
+    pub tool_call_id: str = ""
+    pub tool_name: str = ""
+    pub duration_ms: Option<u64> = .None
+}
+
+/// Decoded `clear_queue` response payload.
+pub struct ClearQueueData {
+    pub steering: Vec<str>
+    pub follow_up: Vec<str>
+}

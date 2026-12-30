@@ -1,0 +1,176 @@
+namespace pi_desktop
+
+pub struct CliConfig {
+    pub cwd: str
+    pub session: Option<str> = .None
+    pub no_session: bool = false
+    pub pi_bin: str
+}
+
+/// Pure CLI argument parser.
+/// Blood's `std.os.args()` omits `argv[0]`, so iteration starts at index 0.
+pub fn parse_cli_args(args: Vec<str>, default_cwd: str, default_pi_bin: str) -> CliConfig {
+    let cwd = default_cwd.clone()
+    let pi_bin = default_pi_bin.clone()
+    let session: Option<str> = .None
+    let no_session = false
+
+    let i: u64 = 0u64
+    while i < args.len() {
+        let a = args[i]
+        if a == "--cwd" && i + 1u64 < args.len() {
+            cwd = args[i + 1u64].clone()
+            i += 2u64
+        } else if a == "--session" && i + 1u64 < args.len() {
+            session = .Some(args[i + 1u64].clone())
+            i += 2u64
+        } else if a == "--pi-bin" && i + 1u64 < args.len() {
+            pi_bin = args[i + 1u64].clone()
+            i += 2u64
+        } else if a == "--no-session" {
+            no_session = true
+            i += 1u64
+        } else {
+            i += 1u64
+        }
+    }
+
+    CliConfig { cwd, session, no_session, pi_bin }
+}
+
+priv fn parse_cli() -> CliConfig needs { std.sys.Env } {
+    let args = std.os.args()
+    let default_cwd = std.sys.Env.var("PWD") ?? "."
+    let default_pi_bin = std.sys.Env.var("PI_DESKTOP_PI_BIN") ?? "pi"
+    parse_cli_args(args, default_cwd, default_pi_bin)
+}
+
+priv fn shell_decl(s: AppState, mut sh: ui.app.Shell<ui.app.Main, Msg>) {
+    let title = if s.window_title != "" { s.window_title.clone() } else { "Pi Desktop" }
+    match s.theme {
+        .Dawn => sh.window_with(ui.app.MAIN, title, ui.app.WindowSpec {
+            kind: .Standard { initial_size: ui.Size.new(1200.0, 800.0) }
+            theme: .Light
+        })
+        .Dark => sh.window_with(ui.app.MAIN, title, ui.app.WindowSpec {
+            kind: .Standard { initial_size: ui.Size.new(1200.0, 800.0) }
+            theme: .Dark
+        })
+    }
+    sh.every("rpc", std.time.millis(16), .PollRpc)
+}
+
+priv fn draw_window(_w: ui.app.Main, s: AppState, mut v: ui.View<Msg>) {
+    draw_app(s, mut v)
+}
+
+priv fn dispatch_cmds(client: RpcClient, move cmds: Vec<RpcCommand>) {
+    let i: u64 = 0u64
+    while i < cmds.len() {
+        let _ = client.send(cmds[i].clone())
+        i += 1u64
+    }
+}
+
+priv fn run_git_diff(cwd: str) -> (str, str) needs { std.sys.Process } {
+    let cmd = std.sys.Command {
+        program: "git"
+        args: ["diff", "--no-color"]
+        cwd: cwd.clone()
+        stdout: .Capture
+        stderr: .Capture
+        timeout_ns: 5_000_000_000u64
+    }
+    try {
+        let out = std.sys.Process.run(cmd)?
+        (out.stdout, "")
+    } catch {
+        std.sys.IoError { .. } => ("", "git diff failed (I/O error)")
+        std.sys.Nonzero { .. } => ("", "git diff exited non-zero")
+    }
+}
+
+priv fn build_pi_args(cfg: CliConfig, active_session_file: str) -> Vec<str> {
+    let pi_args: Vec<str> = ["--mode", "rpc"]
+    if active_session_file != "" {
+        pi_args.push("--session")
+        pi_args.push(active_session_file.clone())
+    } else if cfg.no_session {
+        pi_args.push("--no-session")
+    } else if cfg.session is .Some(sp) {
+        pi_args.push("--session")
+        pi_args.push(sp.clone())
+    }
+    pi_args
+}
+
+pub fn main() -> u8 {
+    provide {
+        ui.WindowHost,
+        std.sys.SystemEnv,
+        std.sys.SystemFs,
+        std.sys.SystemProcess,
+        std.sys.Clock.Live,
+        std.tasks.Tasks = std.tasks.PoolTasks,
+    } {
+        let cfg = parse_cli()
+        let home = std.sys.Env.var("HOME") ?? ""
+        let sessions = discover_sessions(home)
+        let state = AppState.new(cfg.cwd.clone(), sessions)
+        let pi_args = build_pi_args(cfg, "")
+
+        let client = RpcClient.new()
+        let r = ui.app.Runner.open<ui.app.Main, Msg>()
+        let inbound_buf: Vec<RpcInbound> = []
+
+        scope {
+            let worker = fork { run_rpc_worker(client.tx, client.rx, cfg.pi_bin, pi_args, cfg.cwd) }
+
+            let boot = startup_commands(mut state)
+            dispatch_cmds(client, move boot)
+
+            while r.next(
+                mut state,
+                shell_decl,
+                draw_window,
+                |mut s, move msg, mut _cmds| {
+                    if msg is .PollRpc {
+                        inbound_buf.clear()
+                        let _ = client.drain_into(mut inbound_buf)
+                        let bi: u64 = 0u64
+                        while bi < inbound_buf.len() {
+                            let follow = apply_rpc_inbound(mut s, inbound_buf[bi].clone())
+                            dispatch_cmds(client, move follow)
+                            bi += 1u64
+                        }
+                    } else {
+                        let out = reduce(mut s, move msg)
+                        dispatch_cmds(client, move out)
+                    }
+                    if s.needs_session_refresh {
+                        s.needs_session_refresh = false
+                        s.discovered_sessions = discover_sessions(home)
+                    }
+                    if s.needs_git_diff_refresh {
+                        let (raw, err) = run_git_diff(s.cwd)
+                        apply_git_diff(mut s, raw, err)
+                    }
+                    if s.needs_restart_pi {
+                        s.needs_restart_pi = false
+                        let next_args = build_pi_args(cfg, s.session.session_file)
+                        let _ = client.send(.Restart { args: next_args })
+                        let reboot = startup_commands(mut s)
+                        dispatch_cmds(client, move reboot)
+                    }
+                },
+            ) {}
+
+            client.request_shutdown()
+            let _ = std.tasks.Task.join(move worker)
+        }
+
+        r.close()
+        client.close()
+        0u8
+    }
+}

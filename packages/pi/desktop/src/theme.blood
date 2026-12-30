@@ -1,0 +1,117 @@
+namespace pi_desktop
+
+/// Active visual theme (Dawn is default, matching kebun's lib/palette.nix).
+@derive(Copy, Eq, Show)
+pub enum ThemeMode {
+    Dawn
+    Dark
+}
+
+/// Semantic color palette tokens derived from Rose Pine Dawn / Main,
+/// refined with warm OpenCode-inspired surfaces and subtle dividers.
+@derive(Copy)
+pub struct Palette {
+    pub base: ui.Color
+    pub surface: ui.Color
+    pub overlay: ui.Color
+    pub muted: ui.Color
+    pub selection: ui.Color
+    pub text: ui.Color
+    pub subtle: ui.Color
+    pub muted_text: ui.Color
+    pub love: ui.Color
+    pub gold: ui.Color
+    pub rose: ui.Color
+    pub pine: ui.Color
+    pub foam: ui.Color
+    pub iris: ui.Color
+    // M5b semantic surface & interaction tokens
+    pub sidebar_bg: ui.Color
+    pub card_bg: ui.Color
+    pub divider: ui.Color
+    pub hover: ui.Color
+    pub active: ui.Color
+    pub code_bg: ui.Color
+    pub user_bubble_bg: ui.Color
+    pub diff_add_bg: ui.Color
+    pub diff_del_bg: ui.Color
+    pub accent_bg: ui.Color
+    pub accent_text: ui.Color
+}
+
+priv fn c(rgb: u32) -> ui.Color {
+    ui.Color.from_rgb(rgb, 1.0)
+}
+
+/// Returns the semantic palette for `mode`.
+/// Dawn hexes match `lib/palette.nix` verbatim; Dark uses Rose Pine Main.
+pub fn palette_for(mode: ThemeMode) -> Palette {
+    match mode {
+        .Dawn => {
+            let base = c(0xfaf4edu32)
+            let text = c(0x575279u32)
+            let pine = c(0x286983u32)
+            let love = c(0xb4637au32)
+            Palette {
+                base
+                surface: c(0xede7e1u32)
+                overlay: c(0xf2e9e1u32)
+                muted: c(0xcecacdu32)
+                selection: c(0xdfdad9u32)
+                text
+                subtle: c(0x797593u32)
+                muted_text: c(0x9893a5u32)
+                love
+                gold: c(0xea9d34u32)
+                rose: c(0xd7827eu32)
+                pine
+                foam: c(0x56949fu32)
+                iris: c(0x907aa9u32)
+                sidebar_bg: c(0xf4eee7u32)
+                card_bg: c(0xfffcf9u32)
+                divider: ui.Color.over_srgb(base, text, 0.08)
+                hover: ui.Color.over_srgb(base, text, 0.05)
+                active: ui.Color.over_srgb(base, text, 0.09)
+                code_bg: c(0xf2ece4u32)
+                user_bubble_bg: c(0xefe8dfu32)
+                diff_add_bg: ui.Color.over_srgb(base, pine, 0.10)
+                diff_del_bg: ui.Color.over_srgb(base, love, 0.10)
+                accent_bg: c(0x2d2a3eu32)
+                accent_text: c(0xfaf4edu32)
+            }
+        }
+        .Dark => {
+            let base = c(0x191724u32)
+            let text = c(0xe0def4u32)
+            let pine = c(0x31748fu32)
+            let love = c(0xeb6f92u32)
+            Palette {
+                base
+                surface: c(0x1f1d2eu32)
+                overlay: c(0x26233au32)
+                muted: c(0x6e6a86u32)
+                selection: c(0x403d52u32)
+                text
+                subtle: c(0x908caau32)
+                muted_text: c(0x6e6a86u32)
+                love
+                gold: c(0xf6c177u32)
+                rose: c(0xebbcbau32)
+                pine
+                foam: c(0x9ccfd8u32)
+                iris: c(0xc4a7e7u32)
+                sidebar_bg: c(0x161420u32)
+                card_bg: c(0x211e30u32)
+                divider: ui.Color.over_srgb(base, text, 0.08)
+                hover: ui.Color.over_srgb(base, text, 0.05)
+                active: ui.Color.over_srgb(base, text, 0.09)
+                code_bg: c(0x232036u32)
+                user_bubble_bg: c(0x2a2740u32)
+                diff_add_bg: ui.Color.over_srgb(base, pine, 0.10)
+                diff_del_bg: ui.Color.over_srgb(base, love, 0.10)
+                accent_bg: c(0xe0def4u32)
+                accent_text: c(0x191724u32)
+            }
+        }
+    }
+}

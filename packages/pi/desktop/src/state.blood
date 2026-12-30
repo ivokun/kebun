@@ -1,0 +1,1427 @@
+namespace pi_desktop
+
+/// Connection lifecycle for the managed `pi --mode rpc` subprocess.
+@derive(Copy, Eq, Show)
+pub enum ConnStatus {
+    Connecting
+    Connected
+    Exited
+}
+
+/// Dismissible notification toast from extension `notify` events.
+pub struct ToastItem {
+    pub id: u64
+    pub message: str
+    pub notify_type: str
+}
+
+/// Status badge registered by an extension via `setStatus`.
+pub struct ExtStatusEntry {
+    pub key: str
+    pub text: str
+}
+
+/// Multi-line widget registered by an extension via `setWidget`.
+pub struct ExtWidgetEntry {
+    pub key: str
+    pub lines: Vec<str> = []
+    pub placement: str
+}
+
+/// One tool execution card attached to an assistant message.
+pub struct ToolCallCard {
+    pub id: str
+    pub name: str
+    pub args_json: str = ""
+    pub result_json: str = ""
+    pub is_error: bool = false
+    pub done: bool = false
+    pub duration_ms: Option<u64> = .None
+    pub expanded: bool = false
+}
+
+/// Assistant message block with collapsible thinking and tool cards.
+pub struct AssistantBlock {
+    pub text: str = ""
+    pub thinking: str = ""
+    pub thinking_expanded: bool = false
+    pub tool_calls: Vec<ToolCallCard> = []
+    pub is_streaming: bool = false
+    pub error_text: str = ""
+}
+
+/// One item displayed in the scrollable transcript.
+pub enum ChatItem {
+    User { text: str }
+    Assistant { data: AssistantBlock }
+    Bash { cmd_id: str, command: str, output: str, is_running: bool }
+    Notice { text: str }
+}
+
+/// Pure application state (never holds `RpcClient`, fully headless-testable).
+pub struct AppState {
+    pub cwd: str
+    pub window_title: str = "Pi Desktop"
+    pub theme: ThemeMode = .Dawn
+    pub conn_status: ConnStatus = .Connecting
+    pub status_detail: str = "Starting Pi…"
+    pub session: SessionState = SessionState {
+        model: .None
+        thinking_level: "off"
+        is_streaming: false
+        is_compacting: false
+        steering_mode: "one-at-a-time"
+        follow_up_mode: "one-at-a-time"
+        session_file: ""
+        session_id: ""
+        session_name: ""
+        auto_compaction_enabled: true
+        message_count: 0u64
+        pending_message_count: 0u64
+    }
+    pub stats: Option<SessionStats> = .None
+    pub available_models: Vec<ModelInfo> = []
+    pub available_thinking_levels: Vec<str> = []
+    pub discovered_sessions: Vec<SessionEntry> = []
+    pub messages: Vec<ChatItem> = []
+    pub composer_text: str = ""
+    pub streaming_behavior: StreamingBehavior = .Steer
+    pub queued_steering: Vec<str> = []
+    pub queued_follow_up: Vec<str> = []
+    pub banner_error: str = ""
+    pub retry_banner: str = ""
+    pub compacting: bool = false
+    pub stderr_ring: StderrRing = StderrRing.new()
+    pub show_stderr: bool = false
+    pub awaiting_clear_queue_restore: bool = false
+    // M3: Extension UI modals, toasts, status bar, widgets
+    pub pending_dialogs: Vec<ExtUiKind> = []
+    pub dialog_draft: str = ""
+    pub toasts: Vec<ToastItem> = []
+    pub next_toast_id: u64 = 0u64
+    pub ext_statuses: Vec<ExtStatusEntry> = []
+    pub ext_widgets: Vec<ExtWidgetEntry> = []
+    // M3: Pickers & Diff Review
+    pub model_picker_open: bool = false
+    pub model_filter: str = ""
+    pub thinking_picker_open: bool = false
+    pub diff_open: bool = false
+    pub diff_selected_path: str = ""
+    pub session_diffs: Vec<FileDiff> = []
+    pub workspace_diffs: Vec<FileDiff> = []
+    pub git_diff_status: str = ""
+    pub needs_git_diff_refresh: bool = false
+    pub needs_session_refresh: bool = false
+    pub needs_restart_pi: bool = false
+    pub sidebar_open: bool = true
+    pub next_req_seq: u64 = 0u64
+}
+
+/// Pure UI messages processed by `reduce`.
+pub enum Msg {
+    SetComposer(str)
+    SubmitPrompt
+    SendStarterPrompt(str)
+    AbortRun
+    RestartPi
+    NewSession
+    SwitchSession(str)
+    ToggleSidebar
+    ToggleTheme
+    ToggleThinking(u64)
+    ToggleTool(u64, u64)
+    ToggleStreamingBehavior
+    SetStreamingBehavior(StreamingBehavior)
+    ToggleStderr
+    DismissBanner
+    OpenModelPicker
+    ToggleModelPicker
+    CloseModelPicker
+    SetModelFilter(str)
+    SelectModel(str, str)
+    OpenThinkingPicker
+    CloseThinkingPicker
+    SelectThinking(str)
+    ToggleDiff
+    CloseDiff
+    SelectDiffFile(str)
+    RefreshGitDiff
+    RequestCompact
+    ExtConfirm(bool)
+    ExtSelect(str)
+    ExtSetDraft(str)
+    ExtSubmitDraft
+    ExtCancel
+    DismissToast(u64)
+    PollRpc
+    NoOp
+}
+
+pub fn AppState.new(cwd: str, sessions: Vec<SessionEntry>) -> AppState {
+    AppState {
+        cwd: cwd.clone()
+        discovered_sessions: sessions.clone()
+    }
+}
+
+priv fn alloc_req_id(mut s: AppState) -> str {
+    s.next_req_seq += 1u64
+    "ui-${s.next_req_seq}"
+}
+
+/// Initial RPC bootstrap commands emitted when connecting to Pi.
+pub fn startup_commands(mut s: AppState) -> Vec<RpcCommand> {
+    let id1 = alloc_req_id(mut s)
+    let id2 = alloc_req_id(mut s)
+    let id3 = alloc_req_id(mut s)
+    let id4 = alloc_req_id(mut s)
+    let id5 = alloc_req_id(mut s)
+    [
+        .GetState { id: id1 },
+        .GetMessages { id: id2 },
+        .GetAvailableModels { id: id3 },
+        .GetAvailableThinkingLevels { id: id4 },
+        .GetSessionStats { id: id5 },
+    ]
+}
+
+priv fn basename(path: str) -> str {
+    let last_slash: Option<u64> = .None
+    let i: u64 = 0u64
+    while i < path.len() {
+        if path.byte(i) == 0x2Fu8 {
+            last_slash = .Some(i)
+        }
+        i += 1u64
+    }
+    match last_slash {
+        .Some(pos) => if pos + 1u64 < path.len() { path[(pos + 1u64)..path.len()].clone() } else { path.clone() }
+        .None => path.clone()
+    }
+}
+
+/// Returns true when `ent` corresponds to the currently active Pi session.
+pub fn is_active_session(s: AppState, ent: SessionEntry) -> bool {
+    (s.session.session_file != "" && ent.path == s.session.session_file)
+        || (s.session.session_id != "" && ent.id != "" && ent.id == s.session.session_id)
+}
+
+/// Returns the active project name (basename of the active session's cwd, else `s.cwd`).
+pub fn active_project_name(s: AppState) -> str {
+    let i: u64 = 0u64
+    while i < s.discovered_sessions.len() {
+        let ent = s.discovered_sessions[i]
+        if is_active_session(s, ent) {
+            if ent.project != "" {
+                return ent.project.clone()
+            }
+            if ent.cwd != "" {
+                return basename(ent.cwd)
+            }
+            break
+        }
+        i += 1u64
+    }
+    let b = basename(s.cwd)
+    if b != "" { b } else { s.cwd.clone() }
+}
+
+/// Returns a human-friendly session title — never a raw `"Session <uuid>"`.
+pub fn active_session_title(s: AppState) -> str {
+    let named = s.session.session_name.trim()
+    if named != "" {
+        return clean_session_title(named)
+    }
+    let i: u64 = 0u64
+    while i < s.discovered_sessions.len() {
+        let ent = s.discovered_sessions[i]
+        if is_active_session(s, ent) {
+            let t = ent.title.trim()
+            if t != "" && t != "New session" {
+                return t.clone()
+            }
+            break
+        }
+        i += 1u64
+    }
+    let m: u64 = 0u64
+    while m < s.messages.len() {
+        if s.messages[m] is .User { text } {
+            let cleaned = clean_session_title(text)
+            if cleaned != "" {
+                return cleaned
+            }
+        }
+        m += 1u64
+    }
+    "New session"
+}
+
+/// Formats a token count compactly (e.g. `450`, `1.2k`, `12.3k`, `192k`, `1.4M`).
+pub fn format_tokens_compact(n: u64) -> str {
+    if n < 1_000u64 {
+        return "${n}"
+    }
+    if n < 100_000u64 {
+        let tenths = (n + 50u64) / 100u64
+        let whole = tenths / 10u64
+        let frac = tenths % 10u64
+        if frac == 0u64 {
+            return "${whole}k"
+        }
+        return "${whole}.${frac}k"
+    }
+    if n < 1_000_000u64 {
+        let k = (n + 500u64) / 1_000u64
+        return "${k}k"
+    }
+    let tenths = (n + 50_000u64) / 100_000u64
+    let whole = tenths / 10u64
+    let frac = tenths % 10u64
+    if frac == 0u64 {
+        return "${whole}M"
+    }
+    "${whole}.${frac}M"
+}
+
+priv fn dollar_sign() -> str {
+    let b = std.bytes.Bytes.with_capacity(1u64)
+    b.push_byte(0x24u8)
+    b.into_str_lossy()
+}
+
+/// Formats session token usage, cost, and context percentage for the footer.
+pub fn format_stats(s: AppState) -> str {
+    let d = dollar_sign()
+    match s.stats {
+        .None => "0 tokens · ${d}0.00"
+        .Some(st) => {
+            let tok_str = format_tokens_compact(st.total_tokens)
+            let cost_cents = if st.cost < 0.0 {
+                0i64
+            } else {
+                (st.cost * 100.0 + 0.5).to_i64()
+            }
+            let dollars = cost_cents / 100i64
+            let rem = cost_cents % 100i64
+            let rem_str = if rem < 10i64 { "0${rem}" } else { "${rem}" }
+            let ctx = if st.has_context_usage {
+                match st.context_percent {
+                    .Some(pct) => " · ${(pct + 0.5).to_i64()}%"
+                    .None => ""
+                }
+            } else {
+                ""
+            }
+            "${tok_str} tokens · ${d}${dollars}.${rem_str}${ctx}"
+        }
+    }
+}
+
+/// Applies the result of running `git diff --no-color` outside the pure reducer.
+pub fn apply_git_diff(mut s: AppState, raw_diff: str, err: str) {
+    s.needs_git_diff_refresh = false
+    if err != "" {
+        s.workspace_diffs = []
+        s.git_diff_status = err.clone()
+        return
+    }
+    let parsed = parse_unified_diff(raw_diff)
+    if parsed.len() == 0u64 {
+        s.git_diff_status = "Working tree clean"
+    } else {
+        s.git_diff_status = "${parsed.len()} modified file(s)"
+    }
+    s.workspace_diffs = parsed
+}
+
+priv fn upsert_session_diff(mut s: AppState, move d: FileDiff) {
+    let i: u64 = 0u64
+    while i < s.session_diffs.len() {
+        if s.session_diffs[i].path == d.path {
+            s.session_diffs[i] = move d
+            return
+        }
+        i += 1u64
+    }
+    s.session_diffs.push(move d)
+}
+
+priv fn dialog_id_of(req: ExtUiKind) -> str {
+    match req {
+        .Select { id, .. } => id.clone()
+        .Confirm { id, .. } => id.clone()
+        .Input { id, .. } => id.clone()
+        .Editor { id, .. } => id.clone()
+        .Notify { id, .. } => id.clone()
+        .SetStatus { id, .. } => id.clone()
+        .SetWidget { id, .. } => id.clone()
+        .SetTitle { id, .. } => id.clone()
+        .SetEditorText { id, .. } => id.clone()
+        .Unknown { id, .. } => id.clone()
+    }
+}
+
+priv fn seed_dialog_draft(mut s: AppState) {
+    if s.pending_dialogs.len() == 0u64 {
+        s.dialog_draft = ""
+        return
+    }
+    s.dialog_draft = match s.pending_dialogs[0u64] {
+        .Editor { prefill, .. } => prefill.clone()
+        _ => ""
+    }
+}
+
+priv fn pop_dialog(mut s: AppState) -> Option<str> {
+    if s.pending_dialogs.len() == 0u64 { return .None }
+    let id = dialog_id_of(s.pending_dialogs[0u64])
+    let _ = try {
+        let _ = s.pending_dialogs.remove(0u64)?
+        ()
+    } catch {
+        _ => ()
+    }
+    seed_dialog_draft(mut s)
+    .Some(id)
+}
+
+priv fn ensure_streaming_assistant(mut s: AppState) -> u64 {
+    if s.messages.len() > 0u64 {
+        let last_ix = s.messages.len() - 1u64
+        if s.messages[last_ix] is .Assistant { data: AssistantBlock { is_streaming: true, .. } } {
+            return last_ix
+        }
+    }
+    s.messages.push(.Assistant { data: AssistantBlock { is_streaming: true } })
+    s.messages.len() - 1u64
+}
+
+priv fn find_or_add_tool(mut tools: Vec<ToolCallCard>, call_id: str, name: str) -> u64 {
+    if call_id != "" {
+        let i: u64 = 0u64
+        while i < tools.len() {
+            if tools[i].id == call_id {
+                if name != "" && tools[i].name == "" {
+                    tools[i].name = name.clone()
+                }
+                return i
+            }
+            i += 1u64
+        }
+    }
+    tools.push(ToolCallCard { id: call_id.clone(), name: name.clone() })
+    tools.len() - 1u64
+}
+
+priv fn finalize_streaming_assistant(mut s: AppState) {
+    let i: u64 = 0u64
+    while i < s.messages.len() {
+        match s.messages[i] {
+            .Assistant { data } => {
+                if data.is_streaming {
+                    let next = AssistantBlock {
+                        text: data.text.clone()
+                        thinking: data.thinking.clone()
+                        thinking_expanded: data.thinking_expanded
+                        tool_calls: data.tool_calls.clone()
+                        is_streaming: false
+                        error_text: data.error_text.clone()
+                    }
+                    s.messages[i] = .Assistant { data: next }
+                }
+            }
+            _ => {}
+        }
+        i += 1u64
+    }
+}
+
+priv fn chat_item_from_history(h: ChatHistoryMessage) -> ChatItem {
+    if h.role == "user" {
+        return .User { text: h.text.clone() }
+    }
+    if h.role == "assistant" {
+        let cards: Vec<ToolCallCard> = []
+        let i: u64 = 0u64
+        while i < h.tool_calls.len() {
+            let tc = h.tool_calls[i]
+            cards.push(ToolCallCard {
+                id: tc.id.clone()
+                name: tc.name.clone()
+                args_json: tc.args_json.clone()
+                done: true
+            })
+            i += 1u64
+        }
+        return .Assistant {
+            data: AssistantBlock {
+                text: h.text.clone()
+                thinking: h.thinking.clone()
+                tool_calls: cards
+                is_streaming: false
+                error_text: if h.is_error { "Error" } else { "" }
+            }
+        }
+    }
+    .Notice { text: "[${h.role}] ${h.text}" }
+}
+
+priv fn restore_cleared_queue(mut s: AppState, q: ClearQueueData) {
+    let restored = ""
+    let i: u64 = 0u64
+    while i < q.steering.len() {
+        if restored != "" { restored.push("\n") }
+        restored.push(q.steering[i])
+        i += 1u64
+    }
+    let j: u64 = 0u64
+    while j < q.follow_up.len() {
+        if restored != "" { restored.push("\n") }
+        restored.push(q.follow_up[j])
+        j += 1u64
+    }
+    if restored != "" {
+        if s.composer_text != "" {
+            let merged = restored
+            merged.push("\n")
+            merged.push(s.composer_text)
+            s.composer_text = merged
+        } else {
+            s.composer_text = restored
+        }
+    }
+    s.queued_steering = []
+    s.queued_follow_up = []
+}
+
+/// Case-insensitive substring filter check used by the Model Picker.
+pub fn model_matches_filter(m: ModelInfo, filter: str) -> bool {
+    let q = filter.trim().lower()
+    if q == "" { return true }
+    m.id.lower().contains(q)
+        || m.name.lower().contains(q)
+        || m.provider.lower().contains(q)
+}
+
+priv fn json_field_str(json: str, key: str) -> str {
+    if json == "" { return "" }
+    let parsed: Option<std.json.Value> = try {
+        .Some(std.json.Value.parse(json)?)
+    } catch {
+        _ => .None
+    }
+    match parsed {
+        .Some(v) => match v.get_view(key) {
+            .Some(f) => f.as_str() ?? ""
+            .None => ""
+        }
+        .None => ""
+    }
+}
+
+priv fn strip_cwd_prefix(path: str, cwd: str) -> str {
+    if path == "" || cwd == "" { return path.clone() }
+    let prefix = if cwd.ends_with("/") { cwd.clone() } else { "${cwd}/" }
+    if path.starts_with(prefix) && path.len() > prefix.len() {
+        return path[prefix.len()..path.len()].clone()
+    }
+    path.clone()
+}
+
+/// Formats a compact human-readable single-line summary for a tool call row.
+pub fn format_tool_summary(tc: ToolCallCard, cwd: str) -> str {
+    let raw_path = json_field_str(tc.args_json, "path")
+    let path = if raw_path != "" {
+        raw_path
+    } else {
+        json_field_str(tc.args_json, "file_path")
+    }
+    let rel_path = strip_cwd_prefix(path, cwd)
+    let cmd = clean_session_title(json_field_str(tc.args_json, "command"))
+
+    match tc.name {
+        "read" => if rel_path != "" { "Read ${rel_path}" } else { "Read file" }
+        "edit" => if rel_path != "" { "Edited ${rel_path}" } else { "Edited file" }
+        "write" => if rel_path != "" { "Wrote ${rel_path}" } else { "Wrote file" }
+        "bash" => if cmd != "" { "Ran ${cmd}" } else { "Ran command" }
+        _ => if rel_path != "" {
+            "${tc.name} ${rel_path}"
+        } else if cmd != "" {
+            "${tc.name} ${cmd}"
+        } else {
+            tc.name.clone()
+        }
+    }
+}
+
+/// Extracts readable text from a Pi tool result envelope (`{"content":[{"type":"text","text":"..."}]}`)
+/// instead of dumping raw JSON.
+pub fn format_tool_result_preview(result_json: str) -> str {
+    let trimmed = result_json.trim()
+    if trimmed == "" { return "" }
+    let parsed: Option<std.json.Value> = try {
+        .Some(std.json.Value.parse(trimmed)?)
+    } catch {
+        _ => .None
+    }
+    match parsed {
+        .Some(v) => {
+            if v.as_str() is .Some(s) {
+                return s
+            }
+            if v.is_object() {
+                match v.get_view("content") {
+                    .Some(std.json.Value.Str { value }) => return value.clone()
+                    .Some(std.json.Value.List { items }) => {
+                        let out = ""
+                        let i: u64 = 0u64
+                        while i < items.len() {
+                            let blk = items[i]
+                            if blk.get_view("type") is .Some(t) && t.as_str() == .Some("text") {
+                                if blk.get_view("text") is .Some(tx) {
+                                    if tx.as_str() is .Some(s) {
+                                        if out != "" { out.push("\n") }
+                                        out.push(s)
+                                    }
+                                }
+                            }
+                            i += 1u64
+                        }
+                        if out != "" { return out }
+                    }
+                    _ => {}
+                }
+            }
+            result_json.clone()
+        }
+        .None => result_json.clone()
+    }
+}
+
+priv fn submit_prompt_text(mut s: AppState, raw: str) -> Vec<RpcCommand> {
+    let trimmed = raw.trim().clone()
+    if trimmed == "" { return [] }
+    s.messages.push(.User { text: trimmed.clone() })
+    s.composer_text = ""
+    s.banner_error = ""
+    let id = alloc_req_id(mut s)
+    let behavior: Option<StreamingBehavior> = if s.session.is_streaming {
+        .Some(s.streaming_behavior)
+    } else {
+        .None
+    }
+    [.Prompt { id, message: trimmed, streaming_behavior: behavior }]
+}
+
+/// Pure UI state reducer returning outbound RPC commands for the shell loop.
+pub fn reduce(mut s: AppState, move msg: Msg) -> Vec<RpcCommand> {
+    match move msg {
+        .SetComposer(text) => {
+            s.composer_text = text
+            []
+        }
+        .SubmitPrompt => {
+            let text = s.composer_text.clone()
+            submit_prompt_text(mut s, text)
+        }
+        .SendStarterPrompt(text) => {
+            submit_prompt_text(mut s, text)
+        }
+        .AbortRun => {
+            s.awaiting_clear_queue_restore = true
+            let cq_id = alloc_req_id(mut s)
+            let ab_id = alloc_req_id(mut s)
+            [.ClearQueue { id: cq_id }, .Abort { id: ab_id }]
+        }
+        .RestartPi => {
+            s.conn_status = .Connecting
+            s.status_detail = "Restarting Pi…"
+            s.banner_error = ""
+            s.retry_banner = ""
+            s.session.is_streaming = false
+            s.needs_restart_pi = true
+            []
+        }
+        .NewSession => {
+            s.banner_error = ""
+            s.retry_banner = ""
+            s.session_diffs = []
+            let id = alloc_req_id(mut s)
+            [.NewSession { id, parent_session: .None }]
+        }
+        .SwitchSession(path) => {
+            s.banner_error = ""
+            s.retry_banner = ""
+            s.session_diffs = []
+            let id = alloc_req_id(mut s)
+            [.SwitchSession { id, session_path: path }]
+        }
+        .ToggleSidebar => {
+            s.sidebar_open = !s.sidebar_open
+            []
+        }
+        .ToggleTheme => {
+            s.theme = match s.theme {
+                .Dawn => .Dark
+                .Dark => .Dawn
+            }
+            []
+        }
+        .ToggleThinking(msg_ix) => {
+            if msg_ix < s.messages.len() {
+                match s.messages[msg_ix] {
+                    .Assistant { data } => {
+                        let next = AssistantBlock {
+                            text: data.text.clone()
+                            thinking: data.thinking.clone()
+                            thinking_expanded: !data.thinking_expanded
+                            tool_calls: data.tool_calls.clone()
+                            is_streaming: data.is_streaming
+                            error_text: data.error_text.clone()
+                        }
+                        s.messages[msg_ix] = .Assistant { data: next }
+                    }
+                    _ => {}
+                }
+            }
+            []
+        }
+        .ToggleTool(msg_ix, tool_ix) => {
+            if msg_ix < s.messages.len() {
+                match s.messages[msg_ix] {
+                    .Assistant { data } => {
+                        let tools = data.tool_calls.clone()
+                        if tool_ix < tools.len() {
+                            tools[tool_ix].expanded = !tools[tool_ix].expanded
+                            let next = AssistantBlock {
+                                text: data.text.clone()
+                                thinking: data.thinking.clone()
+                                thinking_expanded: data.thinking_expanded
+                                tool_calls: tools
+                                is_streaming: data.is_streaming
+                                error_text: data.error_text.clone()
+                            }
+                            s.messages[msg_ix] = .Assistant { data: next }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            []
+        }
+        .ToggleStreamingBehavior => {
+            s.streaming_behavior = match s.streaming_behavior {
+                .Steer => .FollowUp
+                .FollowUp => .Steer
+            }
+            []
+        }
+        .SetStreamingBehavior(mode) => {
+            s.streaming_behavior = mode
+            []
+        }
+        .ToggleStderr => {
+            s.show_stderr = !s.show_stderr
+            []
+        }
+        .DismissBanner => {
+            s.banner_error = ""
+            []
+        }
+        .OpenModelPicker => {
+            s.model_picker_open = true
+            s.thinking_picker_open = false
+            s.model_filter = ""
+            []
+        }
+        .ToggleModelPicker => {
+            if s.model_picker_open {
+                s.model_picker_open = false
+            } else {
+                s.model_picker_open = true
+                s.thinking_picker_open = false
+                s.model_filter = ""
+            }
+            []
+        }
+        .CloseModelPicker => {
+            s.model_picker_open = false
+            []
+        }
+        .SetModelFilter(text) => {
+            s.model_filter = text
+            []
+        }
+        .SelectModel(provider, model_id) => {
+            s.model_picker_open = false
+            let sm_id = alloc_req_id(mut s)
+            let tl_id = alloc_req_id(mut s)
+            [
+                .SetModel { id: sm_id, provider, model_id },
+                .GetAvailableThinkingLevels { id: tl_id },
+            ]
+        }
+        .OpenThinkingPicker => {
+            s.thinking_picker_open = true
+            s.model_picker_open = false
+            []
+        }
+        .CloseThinkingPicker => {
+            s.thinking_picker_open = false
+            []
+        }
+        .SelectThinking(level) => {
+            s.thinking_picker_open = false
+            s.session.thinking_level = level.clone()
+            let id = alloc_req_id(mut s)
+            [.SetThinkingLevel { id, level }]
+        }
+        .ToggleDiff => {
+            s.diff_open = !s.diff_open
+            if s.diff_open && s.workspace_diffs.len() == 0u64 && s.git_diff_status == "" {
+                s.needs_git_diff_refresh = true
+            }
+            []
+        }
+        .CloseDiff => {
+            s.diff_open = false
+            []
+        }
+        .SelectDiffFile(path) => {
+            s.diff_selected_path = path
+            []
+        }
+        .RefreshGitDiff => {
+            s.needs_git_diff_refresh = true
+            []
+        }
+        .RequestCompact => {
+            let id = alloc_req_id(mut s)
+            [.Compact { id, custom_instructions: .None }]
+        }
+        .ExtConfirm(confirmed) => {
+            match pop_dialog(mut s) {
+                .Some(id) => [.ExtUiConfirm { id, confirmed }]
+                .None => []
+            }
+        }
+        .ExtSelect(value) => {
+            match pop_dialog(mut s) {
+                .Some(id) => [.ExtUiValue { id, value }]
+                .None => []
+            }
+        }
+        .ExtSetDraft(text) => {
+            s.dialog_draft = text
+            []
+        }
+        .ExtSubmitDraft => {
+            let val = s.dialog_draft.clone()
+            match pop_dialog(mut s) {
+                .Some(id) => [.ExtUiValue { id, value: val }]
+                .None => []
+            }
+        }
+        .ExtCancel => {
+            match pop_dialog(mut s) {
+                .Some(id) => [.ExtUiCancel { id }]
+                .None => []
+            }
+        }
+        .DismissToast(toast_id) => {
+            let kept: Vec<ToastItem> = []
+            let i: u64 = 0u64
+            while i < s.toasts.len() {
+                if s.toasts[i].id != toast_id {
+                    kept.push(s.toasts[i].clone())
+                }
+                i += 1u64
+            }
+            s.toasts = kept
+            []
+        }
+        .PollRpc | .NoOp => []
+    }
+}
+
+priv fn apply_response(
+    mut s: AppState,
+    command: str,
+    success: bool,
+    error: str,
+    data_json: str,
+) -> Vec<RpcCommand> {
+    if !success {
+        if command == "clear_queue" {
+            s.awaiting_clear_queue_restore = false
+        }
+        s.banner_error = if error != "" { "${command}: ${error}" } else { "${command} failed" }
+        return []
+    }
+
+    match command {
+        "get_state" => {
+            if decode_session_state(data_json) is .Ok { value } {
+                s.session = value
+                s.conn_status = .Connected
+                s.status_detail = "Connected"
+                s.compacting = s.session.is_compacting
+            }
+            []
+        }
+        "get_messages" => {
+            if decode_messages(data_json) is .Ok { value } {
+                let items: Vec<ChatItem> = []
+                let i: u64 = 0u64
+                while i < value.len() {
+                    let h = value[i]
+                    if h.role == "system" && h.text.trim() == "" {
+                        i += 1u64
+                        continue
+                    }
+                    if h.role == "toolResult" || h.role == "tool_result" {
+                        let attached = false
+                        let j = items.len()
+                        while j > 0u64 && !attached {
+                            j -= 1u64
+                            if items[j] is .Assistant { data } {
+                                let tools = data.tool_calls.clone()
+                                let k: u64 = 0u64
+                                while k < tools.len() {
+                                    if h.tool_call_id != "" && tools[k].id == h.tool_call_id {
+                                        tools[k].result_json = h.text.clone()
+                                        tools[k].is_error = h.is_error
+                                        tools[k].duration_ms = h.duration_ms
+                                        tools[k].done = true
+                                        items[j] = .Assistant {
+                                            data: AssistantBlock {
+                                                text: data.text.clone()
+                                                thinking: data.thinking.clone()
+                                                thinking_expanded: data.thinking_expanded
+                                                tool_calls: tools
+                                                is_streaming: data.is_streaming
+                                                error_text: data.error_text.clone()
+                                            }
+                                        }
+                                        attached = true
+                                        break
+                                    }
+                                    k += 1u64
+                                }
+                            }
+                        }
+                        if !attached {
+                            let label = if h.tool_name != "" { h.tool_name.clone() } else { h.role.clone() }
+                            items.push(.Notice { text: "[${label}] ${h.text}" })
+                        }
+                    } else {
+                        items.push(chat_item_from_history(h))
+                    }
+                    i += 1u64
+                }
+                s.messages = items
+            }
+            []
+        }
+        "get_available_models" => {
+            if decode_available_models(data_json) is .Ok { value } {
+                s.available_models = value
+            }
+            []
+        }
+        "get_available_thinking_levels" => {
+            if decode_available_thinking_levels(data_json) is .Ok { value } {
+                s.available_thinking_levels = value
+            }
+            []
+        }
+        "set_model" => {
+            if decode_model_info(data_json) is .Some(m) {
+                s.session.model = .Some(m)
+            }
+            []
+        }
+        "get_session_stats" => {
+            if decode_session_stats(data_json) is .Ok { value } {
+                s.stats = .Some(value)
+            }
+            []
+        }
+        "compact" => {
+            let id = alloc_req_id(mut s)
+            [.GetSessionStats { id }]
+        }
+        "clear_queue" => {
+            if s.awaiting_clear_queue_restore {
+                s.awaiting_clear_queue_restore = false
+                if decode_clear_queue(data_json) is .Ok { value } {
+                    restore_cleared_queue(mut s, value)
+                }
+            }
+            []
+        }
+        "new_session" | "switch_session" => {
+            if response_was_cancelled(data_json) {
+                return []
+            }
+            s.messages = []
+            s.session_diffs = []
+            s.queued_steering = []
+            s.queued_follow_up = []
+            s.banner_error = ""
+            s.retry_banner = ""
+            s.needs_session_refresh = true
+            let st_id = alloc_req_id(mut s)
+            let msg_id = alloc_req_id(mut s)
+            let stats_id = alloc_req_id(mut s)
+            [.GetState { id: st_id }, .GetMessages { id: msg_id }, .GetSessionStats { id: stats_id }]
+        }
+        _ => []
+    }
+}
+
+priv fn apply_ext_ui(mut s: AppState, move req: ExtUiKind) {
+    if req is .Select { .. } | .Confirm { .. } | .Input { .. } | .Editor { .. } {
+        let was_empty = s.pending_dialogs.len() == 0u64
+        s.pending_dialogs.push(move req)
+        if was_empty {
+            seed_dialog_draft(mut s)
+        }
+        return
+    }
+    match move req {
+        .Select { .. } | .Confirm { .. } | .Input { .. } | .Editor { .. } => {}
+        .Notify { message, notify_type, .. } => {
+            s.next_toast_id += 1u64
+            s.toasts.push(ToastItem { id: s.next_toast_id, message, notify_type })
+            while s.toasts.len() > 5u64 {
+                let _ = try {
+                    let _ = s.toasts.remove(0u64)?
+                    ()
+                } catch {
+                    _ => ()
+                }
+            }
+        }
+        .SetStatus { status_key, status_text, .. } => {
+            match status_text {
+                .Some(txt) => {
+                    let found = false
+                    let i: u64 = 0u64
+                    while i < s.ext_statuses.len() {
+                        if s.ext_statuses[i].key == status_key {
+                            s.ext_statuses[i].text = txt.clone()
+                            found = true
+                            break
+                        }
+                        i += 1u64
+                    }
+                    if !found {
+                        s.ext_statuses.push(ExtStatusEntry { key: status_key, text: txt })
+                    }
+                }
+                .None => {
+                    let kept: Vec<ExtStatusEntry> = []
+                    let i: u64 = 0u64
+                    while i < s.ext_statuses.len() {
+                        if s.ext_statuses[i].key != status_key {
+                            kept.push(s.ext_statuses[i].clone())
+                        }
+                        i += 1u64
+                    }
+                    s.ext_statuses = kept
+                }
+            }
+        }
+        .SetWidget { widget_key, widget_lines, widget_placement, .. } => {
+            match widget_lines {
+                .Some(lines) => {
+                    let found = false
+                    let i: u64 = 0u64
+                    while i < s.ext_widgets.len() {
+                        if s.ext_widgets[i].key == widget_key {
+                            s.ext_widgets[i].lines = lines.clone()
+                            s.ext_widgets[i].placement = widget_placement.clone()
+                            found = true
+                            break
+                        }
+                        i += 1u64
+                    }
+                    if !found {
+                        s.ext_widgets.push(ExtWidgetEntry {
+                            key: widget_key
+                            lines
+                            placement: widget_placement
+                        })
+                    }
+                }
+                .None => {
+                    let kept: Vec<ExtWidgetEntry> = []
+                    let i: u64 = 0u64
+                    while i < s.ext_widgets.len() {
+                        if s.ext_widgets[i].key != widget_key {
+                            kept.push(s.ext_widgets[i].clone())
+                        }
+                        i += 1u64
+                    }
+                    s.ext_widgets = kept
+                }
+            }
+        }
+        .SetTitle { title, .. } => {
+            s.window_title = if title != "" { title } else { "Pi Desktop" }
+        }
+        .SetEditorText { text, .. } => {
+            s.composer_text = text
+        }
+        .Unknown { .. } => {}
+    }
+}
+
+/// Applies one inbound RPC record (or subprocess event) to pure `AppState`.
+pub fn apply_rpc_inbound(mut s: AppState, move ev: RpcInbound) -> Vec<RpcCommand> {
+    match move ev {
+        .Response { command, success, error, data_json, .. } => {
+            apply_response(mut s, command, success, error, data_json)
+        }
+        .AgentStart => {
+            s.session.is_streaming = true
+            s.conn_status = .Connected
+            s.status_detail = "Streaming"
+            s.retry_banner = ""
+            []
+        }
+        .AgentEnd { will_retry } => {
+            if will_retry {
+                s.session.is_streaming = true
+                s.retry_banner = "Retrying after transient error…"
+            }
+            []
+        }
+        .AgentSettled { aborted } => {
+            s.session.is_streaming = false
+            s.retry_banner = ""
+            s.status_detail = "Connected"
+            s.needs_session_refresh = true
+            finalize_streaming_assistant(mut s)
+            if aborted {
+                s.messages.push(.Notice { text: "Run aborted." })
+            }
+            let stats_id = alloc_req_id(mut s)
+            [.GetSessionStats { id: stats_id }]
+        }
+        .MessageStart { role, .. } => {
+            if role == "assistant" {
+                let _ = ensure_streaming_assistant(mut s)
+            }
+            []
+        }
+        .MessageEnd { role, message_json } => {
+            if role == "assistant" && message_json != "" {
+                let wrapped = "{\"messages\":[${message_json}]}"
+                if decode_messages(wrapped) is .Ok { value } {
+                    if value.len() > 0u64 {
+                        let final_item = chat_item_from_history(value[0u64])
+                        if s.messages.len() > 0u64 {
+                            let last = s.messages.len() - 1u64
+                            if s.messages[last] is .Assistant { .. } {
+                                s.messages[last] = final_item
+                            } else {
+                                s.messages.push(final_item)
+                            }
+                        } else {
+                            s.messages.push(final_item)
+                        }
+                    }
+                }
+            }
+            []
+        }
+        .TextStart { .. } | .ThinkingStart { .. } => {
+            let _ = ensure_streaming_assistant(mut s)
+            []
+        }
+        .TextDelta { delta, .. } => {
+            let ix = ensure_streaming_assistant(mut s)
+            if s.messages[ix] is .Assistant { data } {
+                let text = data.text.clone()
+                text.push(delta)
+                s.messages[ix] = .Assistant {
+                    data: AssistantBlock {
+                        text
+                        thinking: data.thinking.clone()
+                        thinking_expanded: data.thinking_expanded
+                        tool_calls: data.tool_calls.clone()
+                        is_streaming: true
+                        error_text: data.error_text.clone()
+                    }
+                }
+            }
+            []
+        }
+        .TextEnd { content, .. } => {
+            let ix = ensure_streaming_assistant(mut s)
+            if s.messages[ix] is .Assistant { data } {
+                let text = if content != "" { content } else { data.text.clone() }
+                s.messages[ix] = .Assistant {
+                    data: AssistantBlock {
+                        text
+                        thinking: data.thinking.clone()
+                        thinking_expanded: data.thinking_expanded
+                        tool_calls: data.tool_calls.clone()
+                        is_streaming: true
+                        error_text: data.error_text.clone()
+                    }
+                }
+            }
+            []
+        }
+        .ThinkingDelta { delta, .. } => {
+            let ix = ensure_streaming_assistant(mut s)
+            if s.messages[ix] is .Assistant { data } {
+                let thinking = data.thinking.clone()
+                thinking.push(delta)
+                s.messages[ix] = .Assistant {
+                    data: AssistantBlock {
+                        text: data.text.clone()
+                        thinking
+                        thinking_expanded: data.thinking_expanded
+                        tool_calls: data.tool_calls.clone()
+                        is_streaming: true
+                        error_text: data.error_text.clone()
+                    }
+                }
+            }
+            []
+        }
+        .ThinkingEnd { content, .. } => {
+            let ix = ensure_streaming_assistant(mut s)
+            if s.messages[ix] is .Assistant { data } {
+                let thinking = if content != "" { content } else { data.thinking.clone() }
+                s.messages[ix] = .Assistant {
+                    data: AssistantBlock {
+                        text: data.text.clone()
+                        thinking
+                        thinking_expanded: data.thinking_expanded
+                        tool_calls: data.tool_calls.clone()
+                        is_streaming: true
+                        error_text: data.error_text.clone()
+                    }
+                }
+            }
+            []
+        }
+        .ToolCallStart { call_id, tool_name, .. } => {
+            let ix = ensure_streaming_assistant(mut s)
+            if s.messages[ix] is .Assistant { data } {
+                let tools = data.tool_calls.clone()
+                let _ = find_or_add_tool(mut tools, call_id, tool_name)
+                s.messages[ix] = .Assistant {
+                    data: AssistantBlock {
+                        text: data.text.clone()
+                        thinking: data.thinking.clone()
+                        thinking_expanded: data.thinking_expanded
+                        tool_calls: tools
+                        is_streaming: true
+                        error_text: data.error_text.clone()
+                    }
+                }
+            }
+            []
+        }
+        .ToolCallDelta { delta, .. } => {
+            let ix = ensure_streaming_assistant(mut s)
+            if s.messages[ix] is .Assistant { data } {
+                let tools = data.tool_calls.clone()
+                if tools.len() > 0u64 {
+                    let ti = tools.len() - 1u64
+                    tools[ti].args_json.push(delta)
+                }
+                s.messages[ix] = .Assistant {
+                    data: AssistantBlock {
+                        text: data.text.clone()
+                        thinking: data.thinking.clone()
+                        thinking_expanded: data.thinking_expanded
+                        tool_calls: tools
+                        is_streaming: true
+                        error_text: data.error_text.clone()
+                    }
+                }
+            }
+            []
+        }
+        .ToolCallEnd { call_id, tool_name, args_json, .. } => {
+            let ix = ensure_streaming_assistant(mut s)
+            if s.messages[ix] is .Assistant { data } {
+                let tools = data.tool_calls.clone()
+                let ti = find_or_add_tool(mut tools, call_id, tool_name)
+                if tool_name != "" { tools[ti].name = tool_name.clone() }
+                if args_json != "" { tools[ti].args_json = args_json.clone() }
+                s.messages[ix] = .Assistant {
+                    data: AssistantBlock {
+                        text: data.text.clone()
+                        thinking: data.thinking.clone()
+                        thinking_expanded: data.thinking_expanded
+                        tool_calls: tools
+                        is_streaming: true
+                        error_text: data.error_text.clone()
+                    }
+                }
+            }
+            if extract_tool_diff(tool_name, args_json, "") is .Some(d) {
+                upsert_session_diff(mut s, move d)
+            }
+            []
+        }
+        .ToolExecStart { tool_call_id, tool_name, args_json } => {
+            let ix = ensure_streaming_assistant(mut s)
+            if s.messages[ix] is .Assistant { data } {
+                let tools = data.tool_calls.clone()
+                let ti = find_or_add_tool(mut tools, tool_call_id, tool_name)
+                if args_json != "" { tools[ti].args_json = args_json }
+                s.messages[ix] = .Assistant {
+                    data: AssistantBlock {
+                        text: data.text.clone()
+                        thinking: data.thinking.clone()
+                        thinking_expanded: data.thinking_expanded
+                        tool_calls: tools
+                        is_streaming: true
+                        error_text: data.error_text.clone()
+                    }
+                }
+            }
+            []
+        }
+        .ToolExecUpdate { tool_call_id, tool_name, partial_result_json } => {
+            let ix = ensure_streaming_assistant(mut s)
+            if s.messages[ix] is .Assistant { data } {
+                let tools = data.tool_calls.clone()
+                let ti = find_or_add_tool(mut tools, tool_call_id, tool_name)
+                tools[ti].result_json = partial_result_json
+                s.messages[ix] = .Assistant {
+                    data: AssistantBlock {
+                        text: data.text.clone()
+                        thinking: data.thinking.clone()
+                        thinking_expanded: data.thinking_expanded
+                        tool_calls: tools
+                        is_streaming: true
+                        error_text: data.error_text.clone()
+                    }
+                }
+            }
+            []
+        }
+        .ToolExecEnd { tool_call_id, tool_name, result_json, is_error, duration_ms } => {
+            let captured_args = ""
+            let ix = ensure_streaming_assistant(mut s)
+            if s.messages[ix] is .Assistant { data } {
+                let tools = data.tool_calls.clone()
+                let ti = find_or_add_tool(mut tools, tool_call_id, tool_name)
+                captured_args = tools[ti].args_json.clone()
+                tools[ti].result_json = result_json.clone()
+                tools[ti].is_error = is_error
+                tools[ti].duration_ms = duration_ms
+                tools[ti].done = true
+                s.messages[ix] = .Assistant {
+                    data: AssistantBlock {
+                        text: data.text.clone()
+                        thinking: data.thinking.clone()
+                        thinking_expanded: data.thinking_expanded
+                        tool_calls: tools
+                        is_streaming: true
+                        error_text: data.error_text.clone()
+                    }
+                }
+            }
+            if extract_tool_diff(tool_name, captured_args, result_json) is .Some(d) {
+                upsert_session_diff(mut s, move d)
+            }
+            []
+        }
+        .QueueUpdate { steering, follow_up } => {
+            s.queued_steering = steering
+            s.queued_follow_up = follow_up
+            []
+        }
+        .CompactionStart { .. } => {
+            s.compacting = true
+            s.session.is_compacting = true
+            []
+        }
+        .CompactionEnd { error_message, .. } => {
+            s.compacting = false
+            s.session.is_compacting = false
+            if error_message != "" {
+                s.banner_error = "Compaction: ${error_message}"
+            }
+            let stats_id = alloc_req_id(mut s)
+            [.GetSessionStats { id: stats_id }]
+        }
+        .AutoRetryStart { attempt, max_attempts, error_message, .. } => {
+            s.session.is_streaming = true
+            s.retry_banner = "Retry ${attempt}/${max_attempts}: ${error_message}"
+            []
+        }
+        .AutoRetryEnd { success, final_error, .. } => {
+            s.retry_banner = ""
+            if !success && final_error != "" {
+                s.banner_error = "Retry failed: ${final_error}"
+            }
+            []
+        }
+        .BashExecUpdate { id, delta } => {
+            let found = false
+            let i = s.messages.len()
+            while i > 0u64 {
+                i -= 1u64
+                if s.messages[i] is .Bash { cmd_id, command, output, .. } {
+                    if cmd_id == id {
+                        let next_out = output.clone()
+                        next_out.push(delta)
+                        s.messages[i] = .Bash { cmd_id: cmd_id.clone(), command: command.clone(), output: next_out, is_running: true }
+                        found = true
+                        break
+                    }
+                }
+            }
+            if !found {
+                s.messages.push(.Bash { cmd_id: id, command: "bash", output: delta, is_running: true })
+            }
+            []
+        }
+        .SessionInfoChanged { name } => {
+            s.session.session_name = name ?? ""
+            s.needs_session_refresh = true
+            []
+        }
+        .ThinkingLevelChanged { level } => {
+            s.session.thinking_level = level
+            []
+        }
+        .ExtensionError { extension_path, error, .. } => {
+            s.banner_error = "Extension error (${basename(extension_path)}): ${error}"
+            []
+        }
+        .ExtUiRequest { req } => {
+            apply_ext_ui(mut s, move req)
+            []
+        }
+        .StderrLine { line } => {
+            s.stderr_ring.push(line)
+            []
+        }
+        .ProcessExited { summary, .. } => {
+            s.conn_status = .Exited
+            s.status_detail = summary
+            s.session.is_streaming = false
+            finalize_streaming_assistant(mut s)
+            []
+        }
+        .ProtocolError { reason, .. } => {
+            s.banner_error = "RPC protocol error: ${reason}"
+            []
+        }
+        _ => []
+    }
+}

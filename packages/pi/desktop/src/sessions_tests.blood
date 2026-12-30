@@ -1,0 +1,42 @@
+namespace pi_desktop
+
+test "parse_session_metadata extracts header, array user content, rename, and fallback" {
+    let raw1 = "{\"type\":\"session\",\"version\":3,\"id\":\"id-1\",\"timestamp\":\"2026-12-30T01:20:29.872Z\",\"cwd\":\"/home/ivokun/Documents/dev/kebun\"}\n{\"type\":\"message\",\"message\":{\"role\":\"system\",\"content\":\"\"}}\n{\"type\":\"message\",\"message\":{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"Fix   the\\nfooter bug\"}]}}\n"
+    let e1 = parse_session_metadata("/s/2026-12-30T01-20-29-872Z_id-1.jsonl", raw1)
+    assert e1.id == "id-1"
+    assert e1.cwd == "/home/ivokun/Documents/dev/kebun"
+    assert e1.project == "kebun"
+    assert e1.title == "Fix the footer bug"
+    assert e1.display_time == "Dec 30 01:20"
+
+    let raw2 = "{\"type\":\"session\",\"version\":3,\"id\":\"id-2\",\"timestamp\":\"2026-12-30T02:05:00.000Z\",\"cwd\":\"/tmp/proj/\"}\n{\"type\":\"message\",\"message\":{\"role\":\"user\",\"content\":\"first prompt\"}}\n{\"type\":\"session_info\",\"name\":\"Old Name\"}\n{truncated\n{\"type\":\"session_info\",\"name\":\"Final Title\"}\n"
+    let e2 = parse_session_metadata("/s/file2.jsonl", raw2)
+    assert e2.id == "id-2"
+    assert e2.project == "proj"
+    assert e2.title == "Final Title"
+    assert e2.display_time == "Dec 30 02:05"
+
+    let raw3 = "{\"type\":\"session\",\"version\":3,\"id\":\"id-3\",\"timestamp\":\"2026-01-05T09:04:00.000Z\",\"cwd\":\"/tmp/empty\"}\n"
+    let e3 = parse_session_metadata("/s/file3.jsonl", raw3)
+    assert e3.title == "New session"
+    assert e3.display_time == "Jan 5 09:04"
+}
+
+test "clean_session_title truncates long strings cleanly" {
+    let long = "This is a very long first prompt message that should definitely be truncated nicely for the sidebar list"
+    let cleaned = clean_session_title(long)
+    assert cleaned.len() <= 64u64
+    assert cleaned.ends_with("…")
+}
+
+test "sort_sessions_newest_first orders descending by timestamp then path" {
+    let items: Vec<SessionEntry> = [
+        SessionEntry { path: "/s/a.jsonl", timestamp: "2026-12-29T10:00:00.000Z", title: "old" },
+        SessionEntry { path: "/s/b.jsonl", timestamp: "2026-12-30T05:00:00.000Z", title: "newest" },
+        SessionEntry { path: "/s/c.jsonl", timestamp: "2026-12-30T01:00:00.000Z", title: "mid" },
+    ]
+    sort_sessions_newest_first(mut items)
+    assert items[0u64].title == "newest"
+    assert items[1u64].title == "mid"
+    assert items[2u64].title == "old"
+}

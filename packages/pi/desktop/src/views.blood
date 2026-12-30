@@ -1,0 +1,806 @@
+namespace pi_desktop
+
+priv fn status_label(s: AppState) -> str {
+    if s.compacting { return "Compacting" }
+    if s.retry_banner != "" { return "Retrying" }
+    if s.session.is_streaming { return "Streaming" }
+    match s.conn_status {
+        .Connecting => "Connecting"
+        .Connected => "Idle"
+        .Exited => "Disconnected"
+    }
+}
+
+priv fn model_label(s: AppState) -> str {
+    match s.session.model {
+        .Some(m) => if m.name != "" { m.name.clone() } else if m.id != "" { m.id.clone() } else { "Select model" }
+        .None => "Select model"
+    }
+}
+
+priv fn header_status_label(s: AppState) -> str {
+    if s.compacting { return "Compacting" }
+    if s.retry_banner != "" { return "Retrying" }
+    if s.session.is_streaming { return "Streaming" }
+    match s.conn_status {
+        .Connecting => "Connecting"
+        .Exited => "Disconnected"
+        .Connected => match s.stats {
+            .Some(st) => if st.total_tokens > 0u64 { format_tokens_compact(st.total_tokens) } else { "Idle" }
+            .None => "Idle"
+        }
+    }
+}
+
+priv fn draw_tool_card(
+    msg_ix: u64,
+    tool_ix: u64,
+    tc: ToolCallCard,
+    cwd: str,
+    p: Palette,
+    mut v: ui.View<Msg>,
+) {
+    let glyph = if tc.is_error { "×" } else if tc.done { "✓" } else { "●" }
+    let glyph_col = if tc.is_error { p.love } else if tc.done { p.pine } else { p.gold }
+    let row_st = v.style(ui.Style {
+        hover_bg: .Some(p.hover)
+        radius: 6.0
+        pad: ui.Insets.xy(8.0, 4.0)
+    })
+    let glyph_st = v.style(ui.Style {
+        color: .Some(glyph_col)
+        font: ui.Font { size_pt: 12.0, face: ui.FACE_MEDIUM }
+    })
+    let summary_st = v.style(ui.Style {
+        color: .Some(if tc.is_error { p.love } else { p.subtle })
+        font: ui.Font { size_pt: 12.5, face: ui.FACE_REGULAR }
+    })
+    let dur_st = v.style(ui.Style {
+        color: .Some(p.muted_text)
+        font: ui.Font { size_pt: 11.5, face: ui.FACE_REGULAR }
+    })
+    let detail_box_st = v.style(ui.Style {
+        bg: .Some(p.code_bg)
+        radius: 8.0
+        pad: ui.Insets.xy(12.0, 8.0)
+    })
+    let detail_st = v.style(ui.Style {
+        color: .Some(p.text)
+        font: ui.Font { size_pt: 11.5, face: ui.FACE_MONO, line_height: 16.5 }
+    })
+    let arrow = if tc.expanded { "▾" } else { "▸" }
+    let summary = format_tool_summary(tc, cwd)
+    v.col("tool-${tool_ix}", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
+        v.on_click(.ToggleTool(msg_ix, tool_ix))
+        v.row("row", ui.Box { w: .Fill, gap: 7.0, align: .Center, style: row_st }) { mut v =>
+            v.text("g", glyph, glyph_st)
+            v.text("sum", summary, summary_st)
+            if tc.duration_ms is .Some(ms) {
+                v.text("dur", "${ms}ms", dur_st)
+            }
+            v.text("arr", arrow, dur_st)
+        }
+        if tc.expanded {
+            let preview = format_tool_result_preview(tc.result_json)
+            if tc.args_json != "" || preview != "" {
+                v.col("detail", ui.Box { w: .Fill, gap: 6.0, style: detail_box_st }) { mut v =>
+                    if tc.args_json != "" {
+                        v.text("args", tc.args_json, detail_st)
+                    }
+                    if preview != "" {
+                        v.text("res", preview, detail_st)
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn draw_message(msg_ix: u64, item: ChatItem, cwd: str, p: Palette, mut v: ui.View<Msg>) {
+    match item {
+        .User { text } => {
+            let bubble = v.style(ui.Style {
+                bg: .Some(p.user_bubble_bg)
+                radius: 14.0
+                pad: ui.Insets.xy(16.0, 11.0)
+            })
+            let body_st = v.style(ui.Style {
+                color: .Some(p.text)
+                font: ui.Font { size_pt: 13.5, face: ui.FACE_REGULAR, line_height: 19.5 }
+            })
+            v.row("msg-${msg_ix}", ui.Box { w: .Fill, justify: .End }) { mut v =>
+                v.col("bubble", ui.Box { w: .Hug, max_w: 560.0, style: bubble }) { mut v =>
+                    v.text("body", text, body_st)
+                }
+            }
+        }
+        .Assistant { data } => {
+            let think_row_st = v.style(ui.Style {
+                hover_bg: .Some(p.hover)
+                radius: 6.0
+                pad: ui.Insets.xy(6.0, 3.0)
+            })
+            let think_hdr_st = v.style(ui.Style {
+                color: .Some(p.muted_text)
+                font: ui.Font { size_pt: 12.0, face: ui.FACE_MEDIUM }
+            })
+            let think_bar_st = v.style(ui.Style { bg: .Some(p.divider), radius: 1.0 })
+            let think_body_st = v.style(ui.Style {
+                color: .Some(p.subtle)
+                font: ui.Font { size_pt: 12.5, face: ui.FACE_REGULAR, line_height: 18.0 }
+            })
+            let err_st = v.style(ui.Style {
+                color: .Some(p.love)
+                font: ui.Font { size_pt: 12.5, face: ui.FACE_REGULAR }
+            })
+            let working_st = v.style(ui.Style {
+                color: .Some(p.muted_text)
+                font: ui.Font { size_pt: 13.0, face: ui.FACE_REGULAR }
+            })
+            v.col("msg-${msg_ix}", ui.Box { w: .Fill, gap: 10.0 }) { mut v =>
+                if data.thinking != "" {
+                    let arrow = if data.thinking_expanded { "▾" } else { "▸" }
+                    v.col("thinking", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
+                        v.on_click(.ToggleThinking(msg_ix))
+                        v.row("hdr", ui.Box { w: .Hug, style: think_row_st }) { mut v =>
+                            v.text("lbl", "${arrow} Thought", think_hdr_st)
+                        }
+                        if data.thinking_expanded {
+                            v.row("body-wrap", ui.Box { w: .Fill, gap: 10.0, pad: ui.Insets { left: 6.0, top: 2.0, bottom: 2.0 } }) { mut v =>
+                                v.rect("bar", ui.Box { w: .Fixed(2.0), h: .Fill, style: think_bar_st })
+                                v.text("th-body", data.thinking, think_body_st)
+                            }
+                        }
+                    }
+                }
+                if data.tool_calls.len() > 0u64 {
+                    v.col("tools", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+                        let ti: u64 = 0u64
+                        while ti < data.tool_calls.len() {
+                            draw_tool_card(msg_ix, ti, data.tool_calls[ti], cwd, p, mut v)
+                            ti += 1u64
+                        }
+                    }
+                }
+                if data.text != "" {
+                    draw_markdown("md", data.text, p, mut v)
+                } else if data.is_streaming && data.tool_calls.len() == 0u64 {
+                    v.text("working", "Thinking…", working_st)
+                }
+                if data.error_text != "" {
+                    v.text("err", data.error_text, err_st)
+                }
+            }
+        }
+        .Bash { command, output, is_running, .. } => {
+            let box_st = v.style(ui.Style {
+                bg: .Some(p.code_bg)
+                radius: 8.0
+                pad: ui.Insets.xy(14.0, 10.0)
+            })
+            let hdr_st = v.style(ui.Style {
+                color: .Some(p.subtle)
+                font: ui.Font { size_pt: 11.5, face: ui.FACE_MONO }
+            })
+            let out_st = v.style(ui.Style {
+                color: .Some(p.text)
+                font: ui.Font { size_pt: 12.0, face: ui.FACE_MONO, line_height: 17.5 }
+            })
+            let suffix = if is_running { " (running…)" } else { "" }
+            v.col("msg-${msg_ix}", ui.Box { w: .Fill, gap: 4.0, style: box_st }) { mut v =>
+                v.text("cmd", "$ ${command}${suffix}", hdr_st)
+                if output != "" {
+                    v.text("out", output, out_st)
+                }
+            }
+        }
+        .Notice { text } => {
+            let st = v.style(ui.Style {
+                color: .Some(p.muted_text)
+                font: ui.Font { size_pt: 12.0 }
+                pad: ui.Insets.xy(4.0, 2.0)
+            })
+            v.text("msg-${msg_ix}", text, st)
+        }
+    }
+}
+
+priv fn draw_empty_state(s: AppState, project: str, p: Palette, mut v: ui.View<Msg>) {
+    let heading_st = v.style(ui.Style {
+        color: .Some(p.text)
+        font: ui.Font { size_pt: 22.0, face: ui.FACE_SEMIBOLD, line_height: 28.0 }
+    })
+    let sub_st = v.style(ui.Style {
+        color: .Some(p.subtle)
+        font: ui.Font { size_pt: 12.5, face: ui.FACE_REGULAR }
+    })
+    let card_st = v.style(ui.Style {
+        bg: .Some(p.card_bg)
+        hover_bg: .Some(p.hover)
+        pressed_bg: .Some(p.active)
+        border: .Some(p.divider)
+        border_w: 1.0
+        radius: 10.0
+        pad: ui.Insets.xy(16.0, 14.0)
+    })
+    let card_title_st = v.style(ui.Style {
+        color: .Some(p.text)
+        font: ui.Font { size_pt: 13.0, face: ui.FACE_MEDIUM }
+    })
+    let p0 = "Summarize this project"
+    let p1 = "Check git status and recent changes"
+    let p2 = "Find bugs or rough edges in the code"
+    let p3 = "Explain the build and test commands"
+
+    v.col("welcome", ui.Box { w: .Fill, gap: 20.0, align: .Center, pad: ui.Insets { top: 64.0, bottom: 24.0 } }) { mut v =>
+        v.col("hero", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
+            v.text("title", "What can I help with in ${project}?", heading_st)
+            v.text("sub", "${model_label(s)} · ${s.session.thinking_level}", sub_st)
+        }
+        v.col("starters", ui.Box { w: .Fill, max_w: 620.0, gap: 10.0 }) { mut v =>
+            v.row("row-0", ui.Box { w: .Fill, gap: 10.0 }) { mut v =>
+                v.col("starter-0", ui.Box { w: .Fill, style: card_st }) { mut v =>
+                    v.on_click(.SendStarterPrompt(p0.clone()))
+                    v.text("t", p0, card_title_st)
+                }
+                v.col("starter-1", ui.Box { w: .Fill, style: card_st }) { mut v =>
+                    v.on_click(.SendStarterPrompt(p1.clone()))
+                    v.text("t", p1, card_title_st)
+                }
+            }
+            v.row("row-1", ui.Box { w: .Fill, gap: 10.0 }) { mut v =>
+                v.col("starter-2", ui.Box { w: .Fill, style: card_st }) { mut v =>
+                    v.on_click(.SendStarterPrompt(p2.clone()))
+                    v.text("t", p2, card_title_st)
+                }
+                v.col("starter-3", ui.Box { w: .Fill, style: card_st }) { mut v =>
+                    v.on_click(.SendStarterPrompt(p3.clone()))
+                    v.text("t", p3, card_title_st)
+                }
+            }
+        }
+    }
+}
+
+priv fn draw_widgets(s: AppState, placement: str, key: str, p: Palette, mut v: ui.View<Msg>) {
+    let any = false
+    let i: u64 = 0u64
+    while i < s.ext_widgets.len() {
+        if s.ext_widgets[i].placement == placement && s.ext_widgets[i].lines.len() > 0u64 {
+            any = true
+            break
+        }
+        i += 1u64
+    }
+    if !any { return }
+    let w_st = v.style(ui.Style {
+        bg: .Some(p.overlay)
+        border: .Some(p.muted)
+        border_w: 1.0
+        radius: 6.0
+        pad: ui.Insets.xy(10.0, 6.0)
+    })
+    let line_st = v.style(ui.Style { color: .Some(p.text), font: ui.Font { size_pt: 11.0, face: ui.FACE_MONO } })
+    v.col(key, ui.Box { gap: 4.0 }) { mut v =>
+        let wi: u64 = 0u64
+        while wi < s.ext_widgets.len() {
+            let w = s.ext_widgets[wi]
+            if w.placement == placement && w.lines.len() > 0u64 {
+                v.col("w-${wi}", ui.Box { gap: 2.0, style: w_st }) { mut v =>
+                    let li: u64 = 0u64
+                    while li < w.lines.len() {
+                        v.text("l-${li}", w.lines[li], line_st)
+                        li += 1u64
+                    }
+                }
+            }
+            wi += 1u64
+        }
+    }
+}
+
+/// Top-level split desktop layout (`sidebar` + `main` pane + overlay modals/diff drawer).
+pub fn draw_app(s: AppState, mut v: ui.View<Msg>) {
+    let p = palette_for(s.theme)
+    let root_st = v.style(ui.Style { bg: .Some(p.base), color: .Some(p.text) })
+    let hairline_st = v.style(ui.Style { bg: .Some(p.divider) })
+    let sidebar_st = v.style(ui.Style {
+        bg: .Some(p.sidebar_bg)
+        pad: ui.Insets.xy(12.0, 12.0)
+    })
+    let project_title_st = v.style(ui.Style {
+        color: .Some(p.text)
+        font: ui.Font { size_pt: 14.0, face: ui.FACE_SEMIBOLD }
+    })
+    let hdr_project_st = v.style(ui.Style {
+        color: .Some(p.subtle)
+        font: ui.Font { size_pt: 13.0, face: ui.FACE_REGULAR }
+    })
+    let hdr_slash_st = v.style(ui.Style {
+        color: .Some(p.muted_text)
+        font: ui.Font { size_pt: 13.0, face: ui.FACE_REGULAR }
+    })
+    let hdr_title_st = v.style(ui.Style {
+        color: .Some(p.text)
+        font: ui.Font { size_pt: 13.5, face: ui.FACE_SEMIBOLD }
+    })
+    let muted_st = v.style(ui.Style {
+        color: .Some(p.subtle)
+        font: ui.Font { size_pt: 11.0, face: ui.FACE_REGULAR }
+    })
+    let section_hdr_st = v.style(ui.Style {
+        color: .Some(p.muted_text)
+        font: ui.Font { size_pt: 11.0, face: ui.FACE_MEDIUM }
+        pad: ui.Insets.xy(8.0, 2.0)
+    })
+    let icon_btn = v.style(ui.Style {
+        hover_bg: .Some(p.hover)
+        pressed_bg: .Some(p.active)
+        color: .Some(p.subtle)
+        radius: 6.0
+        pad: ui.Insets.xy(7.0, 5.0)
+        font: ui.Font { size_pt: 13.0, face: ui.FACE_REGULAR }
+    })
+    let ghost_btn = v.style(ui.Style {
+        hover_bg: .Some(p.hover)
+        pressed_bg: .Some(p.active)
+        color: .Some(p.subtle)
+        radius: 6.0
+        pad: ui.Insets.xy(9.0, 5.0)
+        font: ui.Font { size_pt: 12.0, face: ui.FACE_MEDIUM }
+    })
+    let new_session_btn = v.style(ui.Style {
+        hover_bg: .Some(p.hover)
+        pressed_bg: .Some(p.active)
+        color: .Some(p.text)
+        radius: 8.0
+        pad: ui.Insets.xy(10.0, 7.0)
+        font: ui.Font { size_pt: 12.5, face: ui.FACE_MEDIUM }
+    })
+    let primary_btn = v.style(ui.Style {
+        bg: .Some(p.accent_bg)
+        hover_bg: .Some(p.pine)
+        pressed_bg: .Some(p.pine)
+        color: .Some(p.accent_text)
+        radius: 6.0
+        pad: ui.Insets.xy(12.0, 7.0)
+        font: ui.Font { size_pt: 12.0, face: ui.FACE_MEDIUM }
+    })
+    let secondary_btn = v.style(ui.Style {
+        bg: .Some(p.hover)
+        hover_bg: .Some(p.active)
+        pressed_bg: .Some(p.active)
+        color: .Some(p.text)
+        radius: 6.0
+        pad: ui.Insets.xy(10.0, 6.0)
+        font: ui.Font { size_pt: 12.0, face: ui.FACE_MEDIUM }
+    })
+    let danger_btn = v.style(ui.Style {
+        bg: .Some(p.love)
+        color: .Some(p.base)
+        radius: 6.0
+        pad: ui.Insets.xy(10.0, 5.0)
+        font: ui.Font { size_pt: 12.0, face: ui.FACE_MEDIUM }
+    })
+    let pill_st = v.style(ui.Style {
+        bg: .Some(p.hover)
+        radius: 6.0
+        pad: ui.Insets.xy(8.0, 4.0)
+        color: .Some(p.subtle)
+        font: ui.Font { size_pt: 11.0, face: ui.FACE_MEDIUM }
+    })
+    let status_color = if s.compacting {
+        p.iris
+    } else if s.retry_banner != "" {
+        p.gold
+    } else if s.session.is_streaming {
+        p.gold
+    } else {
+        match s.conn_status {
+            .Connected => p.pine
+            .Connecting => p.muted_text
+            .Exited => p.love
+        }
+    }
+    let dot_st = v.style(ui.Style {
+        bg: .Some(status_color)
+        radius: 4.0
+    })
+    let status_text_st = v.style(ui.Style {
+        color: .Some(if s.conn_status == .Exited { p.love } else { p.subtle })
+        font: ui.Font { size_pt: 12.0, face: ui.FACE_REGULAR }
+    })
+    let topbar_st = v.style(ui.Style {
+        bg: .Some(p.base)
+        pad: ui.Insets.xy(16.0, 10.0)
+    })
+    let footer_st = v.style(ui.Style {
+        bg: .Some(p.base)
+    })
+    let composer_card_st = v.style(ui.Style {
+        bg: .Some(p.card_bg)
+        border: .Some(p.divider)
+        hover_border: .Some(p.muted)
+        border_w: 1.0
+        radius: 14.0
+        shadow_blur: 14.0
+        shadow_dy: 4.0
+        shadow_alpha: 0.08
+        pad: ui.Insets { left: 14.0, right: 12.0, top: 12.0, bottom: 10.0 }
+    })
+    let field_st = v.style(ui.Style {
+        bg: .None
+        border_w: 0.0
+        color: .Some(p.text)
+        pad: ui.Insets.xy(2.0, 4.0)
+        font: ui.Font { size_pt: 13.5, face: ui.FACE_REGULAR }
+    })
+    let model_chip_st = v.style(ui.Style {
+        hover_bg: .Some(p.hover)
+        pressed_bg: .Some(p.active)
+        color: .Some(p.text)
+        radius: 6.0
+        pad: ui.Insets.xy(8.0, 5.0)
+        font: ui.Font { size_pt: 12.0, face: ui.FACE_MEDIUM }
+    })
+    let think_chip_st = v.style(ui.Style {
+        hover_bg: .Some(p.hover)
+        pressed_bg: .Some(p.active)
+        color: .Some(p.subtle)
+        radius: 6.0
+        pad: ui.Insets.xy(8.0, 5.0)
+        font: ui.Font { size_pt: 12.0, face: ui.FACE_REGULAR }
+    })
+    let seg_track_st = v.style(ui.Style {
+        bg: .Some(p.hover)
+        radius: 7.0
+        pad: ui.Insets.all(2.0)
+    })
+    let seg_active_st = v.style(ui.Style {
+        bg: .Some(p.card_bg)
+        color: .Some(p.text)
+        radius: 5.0
+        pad: ui.Insets.xy(8.0, 3.0)
+        font: ui.Font { size_pt: 11.5, face: ui.FACE_MEDIUM }
+    })
+    let seg_inactive_st = v.style(ui.Style {
+        hover_bg: .Some(p.hover)
+        color: .Some(p.muted_text)
+        radius: 5.0
+        pad: ui.Insets.xy(8.0, 3.0)
+        font: ui.Font { size_pt: 11.5, face: ui.FACE_REGULAR }
+    })
+    let action_primary_st = v.style(ui.Style {
+        bg: .Some(p.accent_bg)
+        hover_bg: .Some(p.pine)
+        pressed_bg: .Some(p.pine)
+        radius: 9.0
+    })
+    let action_primary_ico = v.style(ui.Style {
+        color: .Some(p.accent_text)
+        font: ui.Font { size_pt: 14.0, face: ui.FACE_SEMIBOLD }
+    })
+    let action_disabled_st = v.style(ui.Style {
+        bg: .Some(p.active)
+        hover_bg: .Some(p.hover)
+        radius: 9.0
+    })
+    let action_disabled_ico = v.style(ui.Style {
+        color: .Some(p.muted_text)
+        font: ui.Font { size_pt: 14.0, face: ui.FACE_SEMIBOLD }
+    })
+    let action_quiet_st = v.style(ui.Style {
+        bg: .Some(p.hover)
+        hover_bg: .Some(p.active)
+        radius: 9.0
+    })
+    let action_quiet_ico = v.style(ui.Style {
+        color: .Some(p.text)
+        font: ui.Font { size_pt: 14.0, face: ui.FACE_SEMIBOLD }
+    })
+    let footer_stats_st = v.style(ui.Style {
+        color: .Some(p.muted_text)
+        font: ui.Font { size_pt: 11.0, face: ui.FACE_REGULAR }
+    })
+    let err_banner_st = v.style(ui.Style {
+        bg: .Some(p.diff_del_bg)
+        border: .Some(p.love)
+        border_w: 1.0
+        color: .Some(p.love)
+        radius: 6.0
+        pad: ui.Insets.xy(12.0, 8.0)
+        font: ui.Font { size_pt: 12.0 }
+    })
+    let retry_banner_st = v.style(ui.Style {
+        bg: .Some(p.overlay)
+        border: .Some(p.gold)
+        border_w: 1.0
+        color: .Some(p.gold)
+        radius: 6.0
+        pad: ui.Insets.xy(12.0, 8.0)
+        font: ui.Font { size_pt: 12.0 }
+    })
+    let cur_project = active_project_name(s)
+
+    // Escape dismisses topmost modal/drawer first, otherwise aborts an active run.
+    let esc_msg: Msg = if s.pending_dialogs.len() > 0u64 {
+        .ExtCancel
+    } else if s.model_picker_open {
+        .CloseModelPicker
+    } else if s.thinking_picker_open {
+        .CloseThinkingPicker
+    } else if s.diff_open {
+        .CloseDiff
+    } else {
+        .AbortRun
+    }
+    v.key(ui.KeyIn.Escape, ui.Mods {}, esc_msg)
+    // Blood maps Linux Ctrl to `Mods { cmd: true }` (matching pkg/ui/window/core.blood).
+    v.key(ui.KeyIn.Char { ch: 0x6Eu32 }, ui.Mods { cmd: true }, .NewSession)
+    v.key(ui.KeyIn.Char { ch: 0x6Bu32 }, ui.Mods { cmd: true }, .ToggleModelPicker)
+    v.key(ui.KeyIn.Char { ch: 0x62u32 }, ui.Mods { cmd: true }, .ToggleSidebar)
+    v.key(ui.KeyIn.Char { ch: 0x2Cu32 }, ui.Mods { cmd: true }, .ToggleTheme)
+
+    v.stack("frame", ui.Box { w: .Fill, h: .Fill, style: root_st }) { mut v =>
+        v.row("root", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            // ── Left Sidebar (collapsible) ───────────────────────────────────
+            if s.sidebar_open {
+                v.col("sidebar", ui.Box { w: .Fixed(256.0), h: .Fill, gap: 8.0, style: sidebar_st }) { mut v =>
+                    v.row("brand", ui.Box { justify: .SpaceBetween, align: .Center, pad: ui.Insets.xy(6.0, 2.0) }) { mut v =>
+                        v.text("project", cur_project, project_title_st)
+                        v.button_styled("collapse-sidebar", "◫", icon_btn, .ToggleSidebar)
+                    }
+
+                    v.button_styled("new-session", "+ New session", new_session_btn, .NewSession)
+
+                    v.text("sessions-hdr", "Sessions", section_hdr_st)
+                    v.scroll("sessions", ui.Box { w: .Fill, h: .Fill, gap: 2.0 }) { mut v =>
+                        if s.discovered_sessions.len() == 0u64 {
+                            v.text("empty", "No saved sessions", section_hdr_st)
+                        } else {
+                            let active_sess_st = v.style(ui.Style {
+                                bg: .Some(p.active)
+                                radius: 7.0
+                                pad: ui.Insets.xy(10.0, 7.0)
+                            })
+                            let inactive_sess_st = v.style(ui.Style {
+                                hover_bg: .Some(p.hover)
+                                radius: 7.0
+                                pad: ui.Insets.xy(10.0, 7.0)
+                            })
+                            let active_title_st = v.style(ui.Style {
+                                color: .Some(p.text)
+                                font: ui.Font { size_pt: 12.5, face: ui.FACE_MEDIUM }
+                            })
+                            let inactive_title_st = v.style(ui.Style {
+                                color: .Some(p.text)
+                                font: ui.Font { size_pt: 12.5, face: ui.FACE_REGULAR }
+                            })
+                            let si: u64 = 0u64
+                            while si < s.discovered_sessions.len() {
+                                let ent = s.discovered_sessions[si]
+                                let active = is_active_session(s, ent)
+                                let card_st = if active { active_sess_st } else { inactive_sess_st }
+                                let t_st = if active { active_title_st } else { inactive_title_st }
+                                let row_title = if ent.title != "" { ent.title.clone() } else if ent.label != "" { ent.label.clone() } else { "New session" }
+                                let show_proj = ent.project != "" && ent.project != cur_project
+                                let meta = if show_proj && ent.display_time != "" {
+                                    "${ent.project} · ${ent.display_time}"
+                                } else if show_proj {
+                                    ent.project.clone()
+                                } else {
+                                    ent.display_time.clone()
+                                }
+                                v.col("sess-${si}", ui.Box { gap: 2.0, style: card_st }) { mut v =>
+                                    v.on_click(.SwitchSession(ent.path.clone()))
+                                    v.text("title", row_title, t_st)
+                                    if meta != "" {
+                                        v.text("meta", meta, muted_st)
+                                    }
+                                }
+                                si += 1u64
+                            }
+                        }
+                    }
+
+                    v.rect("sidebar-foot-div", ui.Box { w: .Fill, h: .Fixed(1.0), style: hairline_st })
+                    v.row("sidebar-foot", ui.Box { justify: .SpaceBetween, align: .Center, pad: ui.Insets.xy(4.0, 2.0) }) { mut v =>
+                        let theme_icon = match s.theme { .Dawn => "☾", .Dark => "☀" }
+                        v.button_styled("theme", theme_icon, icon_btn, .ToggleTheme)
+                        if s.stderr_ring.len() > 0u64 {
+                            v.button_styled("stderr-toggle", "⚠ ${s.stderr_ring.len()}", icon_btn, .ToggleStderr)
+                        }
+                    }
+                }
+                v.rect("sidebar-div", ui.Box { w: .Fixed(1.0), h: .Fill, style: hairline_st })
+            }
+
+            // ── Main Pane ────────────────────────────────────────────────────
+            v.col("main", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                v.row("topbar", ui.Box { justify: .SpaceBetween, align: .Center, gap: 10.0, style: topbar_st }) { mut v =>
+                    v.row("breadcrumb", ui.Box { w: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                        if !s.sidebar_open {
+                            v.button_styled("open-sidebar", "◫", icon_btn, .ToggleSidebar)
+                        }
+                        v.text("proj", cur_project, hdr_project_st)
+                        v.text("sep", "/", hdr_slash_st)
+                        v.text("session-title", active_session_title(s), hdr_title_st)
+                    }
+                    v.row("topbar-right", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                        v.row("state-indicator", ui.Box { w: .Hug, gap: 6.0, align: .Center, pad: ui.Insets.xy(6.0, 4.0) }) { mut v =>
+                            v.rect("dot", ui.Box { w: .Fixed(7.0), h: .Fixed(7.0), style: dot_st })
+                            v.text("state-label", header_status_label(s), status_text_st)
+                        }
+                        if s.conn_status == .Exited {
+                            v.button_styled("restart-pi", "Restart", ghost_btn, .RestartPi)
+                        }
+                        let diff_label = if s.session_diffs.len() > 0u64 {
+                            "Diff (${s.session_diffs.len()})"
+                        } else {
+                            "Diff"
+                        }
+                        v.button_styled("diff-toggle", diff_label, ghost_btn, .ToggleDiff)
+                        v.button_styled("compact", "Compact", ghost_btn, .RequestCompact)
+                        if s.session.is_streaming {
+                            v.button_styled("abort", "Stop", danger_btn, .AbortRun)
+                        }
+                    }
+                }
+                v.rect("topbar-div", ui.Box { w: .Fill, h: .Fixed(1.0), style: hairline_st })
+
+                if s.toasts.len() > 0u64 {
+                    v.col("toasts", ui.Box { gap: 4.0, pad: ui.Insets.xy(16.0, 6.0) }) { mut v =>
+                        let ti: u64 = 0u64
+                        while ti < s.toasts.len() {
+                            let t = s.toasts[ti]
+                            let border_c = if t.notify_type == "error" {
+                                p.love
+                            } else if t.notify_type == "warning" {
+                                p.gold
+                            } else {
+                                p.foam
+                            }
+                            let t_st = v.style(ui.Style {
+                                bg: .Some(p.card_bg)
+                                border: .Some(border_c)
+                                border_w: 1.0
+                                radius: 6.0
+                                pad: ui.Insets.xy(10.0, 6.0)
+                                color: .Some(p.text)
+                                font: ui.Font { size_pt: 12.0 }
+                            })
+                            v.row("toast-${t.id}", ui.Box { justify: .SpaceBetween, align: .Center, style: t_st }) { mut v =>
+                                v.text("msg", t.message, t_st)
+                                v.button_styled("dismiss", "x", ghost_btn, .DismissToast(t.id))
+                            }
+                            ti += 1u64
+                        }
+                    }
+                }
+
+                if s.banner_error != "" {
+                    v.row("error-banner", ui.Box { justify: .SpaceBetween, align: .Center, style: err_banner_st }) { mut v =>
+                        v.text("msg", s.banner_error, err_banner_st)
+                        v.button_styled("dismiss", "Dismiss", ghost_btn, .DismissBanner)
+                    }
+                }
+                if s.retry_banner != "" {
+                    v.text("retry-banner", s.retry_banner, retry_banner_st)
+                }
+                if s.show_stderr && s.stderr_ring.len() > 0u64 {
+                    v.col("stderr-panel", ui.Box { gap: 2.0, style: retry_banner_st }) { mut v =>
+                        let k: u64 = 0u64
+                        while k < s.stderr_ring.len() {
+                            v.text("line-${k}", s.stderr_ring.lines[k], muted_st)
+                            k += 1u64
+                        }
+                    }
+                }
+
+                v.scroll("transcript", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                    v.col("transcript-inner", ui.Box { w: .Fill, align: .Center, pad: ui.Insets.xy(24.0, 20.0) }) { mut v =>
+                        v.col("chat-col", ui.Box { w: .Fill, max_w: 800.0, gap: 20.0 }) { mut v =>
+                            if s.messages.len() == 0u64 {
+                                draw_empty_state(s, cur_project, p, mut v)
+                            } else {
+                                let mi: u64 = 0u64
+                                while mi < s.messages.len() {
+                                    draw_message(mi, s.messages[mi], s.cwd, p, mut v)
+                                    mi += 1u64
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if s.queued_steering.len() > 0u64 || s.queued_follow_up.len() > 0u64 {
+                    v.row("queue-bar", ui.Box { gap: 8.0, pad: ui.Insets.xy(16.0, 4.0) }) { mut v =>
+                        let qi: u64 = 0u64
+                        while qi < s.queued_steering.len() {
+                            v.text("steer-${qi}", "Steer: ${s.queued_steering[qi]}", pill_st)
+                            qi += 1u64
+                        }
+                        let fi: u64 = 0u64
+                        while fi < s.queued_follow_up.len() {
+                            v.text("fu-${fi}", "Follow-up: ${s.queued_follow_up[fi]}", pill_st)
+                            fi += 1u64
+                        }
+                    }
+                }
+
+                draw_widgets(s, "aboveEditor", "widgets-above", p, mut v)
+
+                let has_text = s.composer_text.trim() != ""
+                v.col("composer-wrap", ui.Box { w: .Fill, align: .Center, pad: ui.Insets { left: 24.0, right: 24.0, top: 8.0, bottom: 4.0 } }) { mut v =>
+                    v.col("composer-dock", ui.Box { w: .Fill, max_w: 800.0, gap: 8.0, style: composer_card_st }) { mut v =>
+                        v.field("composer", "Message Pi…", s.composer_text, ui.FieldSpec { w: .Fill, h: .Fixed(36.0), style: field_st }, |move t| .SetComposer(move t))
+                        v.on_key(ui.KeyIn.Enter, ui.Mods {}, .SubmitPrompt)
+                        v.row("composer-actions", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, gap: 8.0 }) { mut v =>
+                            v.row("composer-left", ui.Box { w: .Hug, gap: 4.0, align: .Center }) { mut v =>
+                                v.button_styled("model-pill", "${model_label(s)} ▾", model_chip_st, .OpenModelPicker)
+                                v.button_styled("thinking-pill", "${s.session.thinking_level} ▾", think_chip_st, .OpenThinkingPicker)
+                                v.row("queue-seg", ui.Box { w: .Hug, gap: 2.0, align: .Center, style: seg_track_st }) { mut v =>
+                                    let steer_st = if s.streaming_behavior == .Steer { seg_active_st } else { seg_inactive_st }
+                                    let fu_st = if s.streaming_behavior == .FollowUp { seg_active_st } else { seg_inactive_st }
+                                    v.button_styled("steer", "Steer", steer_st, .SetStreamingBehavior(.Steer))
+                                    v.button_styled("follow-up", "Follow-up", fu_st, .SetStreamingBehavior(.FollowUp))
+                                }
+                            }
+                            v.row("send-stop", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                                if s.session.is_streaming {
+                                    if has_text {
+                                        v.row("send", ui.Box { w: .Fixed(32.0), h: .Fixed(32.0), align: .Center, justify: .Center, style: action_quiet_st }) { mut v =>
+                                            v.on_click(.SubmitPrompt)
+                                            v.text("ico", "↑", action_quiet_ico)
+                                        }
+                                    }
+                                    v.row("stop", ui.Box { w: .Fixed(32.0), h: .Fixed(32.0), align: .Center, justify: .Center, style: action_primary_st }) { mut v =>
+                                        v.on_click(.AbortRun)
+                                        v.text("ico", "■", action_primary_ico)
+                                    }
+                                } else {
+                                    let send_st = if has_text { action_primary_st } else { action_disabled_st }
+                                    let send_ico = if has_text { action_primary_ico } else { action_disabled_ico }
+                                    v.row("send", ui.Box { w: .Fixed(32.0), h: .Fixed(32.0), align: .Center, justify: .Center, style: send_st }) { mut v =>
+                                        v.on_click(.SubmitPrompt)
+                                        v.text("ico", "↑", send_ico)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                draw_widgets(s, "belowEditor", "widgets-below", p, mut v)
+
+                v.col("footer-wrap", ui.Box { w: .Fill, align: .Center, style: footer_st }) { mut v =>
+                    v.row("footer", ui.Box { w: .Fill, max_w: 800.0, justify: .SpaceBetween, align: .Center, gap: 8.0, pad: ui.Insets { left: 28.0, right: 28.0, top: 2.0, bottom: 10.0 } }) { mut v =>
+                        v.row("footer-left", ui.Box { w: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                            let si: u64 = 0u64
+                            while si < s.ext_statuses.len() {
+                                let st = s.ext_statuses[si]
+                                v.text("ext-st-${si}", "${st.key}: ${st.text}", pill_st)
+                                si += 1u64
+                            }
+                        }
+                        v.text("stats", format_stats(s), footer_stats_st)
+                    }
+                }
+            }
+        }
+
+        // ── Overlay Layers ───────────────────────────────────────────────
+        if s.diff_open {
+            draw_diff_drawer(s, p, mut v)
+        }
+        if s.model_picker_open {
+            draw_model_picker(s, p, mut v)
+        }
+        if s.thinking_picker_open {
+            draw_thinking_picker(s, p, mut v)
+        }
+        if s.pending_dialogs.len() > 0u64 {
+            draw_ext_ui_modal(s, s.pending_dialogs[0u64], p, mut v)
+        }
+    }
+}

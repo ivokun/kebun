@@ -1,0 +1,390 @@
+namespace pi_desktop
+
+/// Discovered local session file from `~/.pi/agent/sessions` with parsed metadata.
+pub struct SessionEntry {
+    pub id: str = ""
+    pub path: str
+    pub cwd: str = ""
+    pub project: str = ""
+    pub title: str = "New session"
+    pub timestamp: str = ""
+    pub display_time: str = ""
+    pub label: str = ""
+}
+
+priv const SESSION_HEAD_BYTES: u64 = 196_608u64
+priv const SESSION_TAIL_BYTES: u64 = 65_536u64
+priv const SESSION_WHOLE_CAP: u64 = 262_144u64
+priv const SESSION_MAX_ENTRIES: u64 = 40u64
+priv const SESSION_TITLE_MAX_LEN: u64 = 60u64
+
+priv fn session_json_str(v: std.json.Value, key: str) -> str {
+    match v.get_view(key) {
+        .Some(field) => match field.as_str() {
+            .Some(s) => s
+            .None => ""
+        }
+        .None => ""
+    }
+}
+
+priv fn path_basename_clean(path: str) -> str {
+    let end = path.len()
+    while end > 0u64 && path.byte(end - 1u64) == 0x2Fu8 {
+        end -= 1u64
+    }
+    if end == 0u64 { return "" }
+    let last_slash: Option<u64> = .None
+    let i: u64 = 0u64
+    while i < end {
+        if path.byte(i) == 0x2Fu8 {
+            last_slash = .Some(i)
+        }
+        i += 1u64
+    }
+    match last_slash {
+        .Some(pos) => path[(pos + 1u64)..end].clone()
+        .None => path[0u64..end].clone()
+    }
+}
+
+priv fn filename_timestamp_prefix(path: str) -> str {
+    let name = path_basename_clean(path)
+    let i: u64 = 0u64
+    while i < name.len() {
+        if name.byte(i) == 0x5Fu8 { // '_'
+            return name[0u64..i].clone()
+        }
+        i += 1u64
+    }
+    ""
+}
+
+priv fn month_abbrev(mm: str) -> str {
+    match mm {
+        "01" => "Jan"
+        "02" => "Feb"
+        "03" => "Mar"
+        "04" => "Apr"
+        "05" => "May"
+        "06" => "Jun"
+        "07" => "Jul"
+        "08" => "Aug"
+        "09" => "Sep"
+        "10" => "Oct"
+        "11" => "Nov"
+        "12" => "Dec"
+        _ => ""
+    }
+}
+
+/// Formats an ISO-8601 timestamp (or filename timestamp prefix) compactly,
+/// e.g. `"2026-12-30T01:20:29.872Z"` -> `"Dec 30 01:20"`.
+pub fn format_session_time(ts: str) -> str {
+    if ts.len() >= 16u64 && ts.byte(4u64) == 0x2Du8 && ts.byte(7u64) == 0x2Du8 && ts.byte(10u64) == 0x54u8 {
+        let mon = month_abbrev(ts[5u64..7u64])
+        let dd = ts[8u64..10u64]
+        let day = if dd.len() == 2u64 && dd.byte(0u64) == 0x30u8 { dd[1u64..2u64] } else { dd }
+        let hh = ts[11u64..13u64]
+        let mi = ts[14u64..16u64]
+        if mon != "" {
+            return "${mon} ${day} ${hh}:${mi}"
+        }
+    }
+    ts.clone()
+}
+
+priv fn is_ascii_ws(b: u8) -> bool {
+    b == 0x20u8 || b == 0x09u8 || b == 0x0Au8 || b == 0x0Du8
+}
+
+/// Collapses whitespace into single spaces, trims ends, and truncates safely
+/// on a UTF-8 character boundary to at most `SESSION_TITLE_MAX_LEN` bytes.
+pub fn clean_session_title(raw: str) -> str {
+    let buf = std.bytes.Bytes.new()
+    let pending_space = false
+    let i: u64 = 0u64
+    while i < raw.len() {
+        let b = raw.byte(i)
+        if is_ascii_ws(b) {
+            if buf.len() > 0u64 {
+                pending_space = true
+            }
+        } else {
+            if pending_space {
+                buf.push_byte(0x20u8)
+                pending_space = false
+            }
+            buf.push_byte(b)
+        }
+        i += 1u64
+    }
+    let single = buf.into_str_lossy()
+    if single.len() <= SESSION_TITLE_MAX_LEN {
+        return single
+    }
+    let cut = SESSION_TITLE_MAX_LEN
+    // Step back off UTF-8 continuation bytes (10xxxxxx).
+    while cut > 0u64 && (single.byte(cut) & 0xC0u8) == 0x80u8 {
+        cut -= 1u64
+    }
+    let out = single[0u64..cut].clone().trim()
+    out.push("…")
+    out
+}
+
+priv fn extract_user_msg_text(msg: std.json.Value) -> str {
+    match msg.get_view("content") {
+        .Some(std.json.Value.Str { value }) => value.clone()
+        .Some(std.json.Value.List { items }) => {
+            let out = ""
+            let i: u64 = 0u64
+            while i < items.len() {
+                let blk = items[i]
+                if session_json_str(blk, "type") == "text" {
+                    let t = session_json_str(blk, "text")
+                    if t != "" {
+                        if out != "" { out.push(" ") }
+                        out.push(t)
+                    }
+                }
+                i += 1u64
+            }
+            out
+        }
+        _ => ""
+    }
+}
+
+/// Parses metadata from the JSONL lines of a Pi session file.
+/// Tolerates truncated or malformed lines so prefix+tail reads are safe.
+pub fn parse_session_metadata(path: str, raw: str) -> SessionEntry {
+    let id = ""
+    let cwd = ""
+    let timestamp = ""
+    let latest_name = ""
+    let first_user_title = ""
+
+    let line_start: u64 = 0u64
+    let i: u64 = 0u64
+    let len = raw.len()
+    while i <= len {
+        if i == len || raw.byte(i) == 0x0Au8 {
+            let line_end = i
+            if line_end > line_start && raw.byte(line_end - 1u64) == 0x0Du8 {
+                line_end -= 1u64
+            }
+            if line_end > line_start {
+                let line = raw[line_start..line_end]
+                let parsed: Option<std.json.Value> = try {
+                    .Some(std.json.Value.parse(line)?)
+                } catch {
+                    _ => .None
+                }
+                if parsed is .Some(v) {
+                    if v.is_object() {
+                        let rec_type = session_json_str(v, "type")
+                        if rec_type == "session" {
+                            let hid = session_json_str(v, "id")
+                            if hid != "" { id = hid }
+                            let hcwd = session_json_str(v, "cwd")
+                            if hcwd != "" { cwd = hcwd }
+                            let hts = session_json_str(v, "timestamp")
+                            if hts != "" { timestamp = hts }
+                        } else if rec_type == "session_info" {
+                            let name = clean_session_title(session_json_str(v, "name"))
+                            if name != "" {
+                                latest_name = name
+                            }
+                        } else if rec_type == "message" && first_user_title == "" {
+                            if v.get_view("message") is .Some(msg) {
+                                if session_json_str(msg, "role") == "user" {
+                                    let t = clean_session_title(extract_user_msg_text(msg))
+                                    if t != "" {
+                                        first_user_title = t
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            line_start = i + 1u64
+        }
+        i += 1u64
+    }
+
+    if timestamp == "" {
+        timestamp = filename_timestamp_prefix(path)
+    }
+    let title = if latest_name != "" {
+        latest_name
+    } else if first_user_title != "" {
+        first_user_title
+    } else {
+        "New session"
+    }
+    let project = path_basename_clean(cwd)
+    let display_time = format_session_time(timestamp)
+    let label = title.clone()
+
+    SessionEntry {
+        id
+        path: path.clone()
+        cwd
+        project
+        title
+        timestamp
+        display_time
+        label
+    }
+}
+
+priv fn read_range_into(fd: std.os.Fd, start: u64, want: u64, mut out: std.bytes.Bytes) needs { std.sys.Fs } {
+    let got: u64 = 0u64
+    while got < want {
+        let step = want - got
+        let n = try {
+            std.sys.Fs.read_at(fd, start + got, step, mut out)?
+        } catch {
+            _ => 0u64
+        }
+        if n == 0u64 { break }
+        got += n
+    }
+}
+
+/// Reads a bounded head (+ tail for large files) sample from a `.jsonl` session file.
+priv fn read_session_sample(path: str) -> str needs { std.sys.Fs } {
+    let fd = try {
+        std.sys.Fs.open(path, .ReadNonBlock)?
+    } catch {
+        _ => return ""
+    }
+    defer std.sys.Fs.close_quiet(move fd)
+    let st = try {
+        std.sys.Fs.stat_fd(fd)?
+    } catch {
+        _ => return ""
+    }
+    if !(st.kind is .File) || st.len == 0u64 {
+        return ""
+    }
+    let buf = std.bytes.Bytes.new()
+    if st.len <= SESSION_WHOLE_CAP {
+        read_range_into(fd, 0u64, st.len, mut buf)
+    } else {
+        read_range_into(fd, 0u64, SESSION_HEAD_BYTES, mut buf)
+        buf.push_byte(0x0Au8)
+        let tail_start = st.len - SESSION_TAIL_BYTES
+        read_range_into(fd, tail_start, SESSION_TAIL_BYTES, mut buf)
+    }
+    buf.into_str_lossy()
+}
+
+/// Sorts session entries newest-first (descending by timestamp, then path).
+pub fn sort_sessions_newest_first(mut entries: Vec<SessionEntry>) {
+    let i: u64 = 1u64
+    while i < entries.len() {
+        let key = entries[i].clone()
+        let j = i
+        while j > 0u64 {
+            let prev = entries[j - 1u64]
+            let key_newer = if key.timestamp != prev.timestamp {
+                key.timestamp > prev.timestamp
+            } else {
+                key.path > prev.path
+            }
+            if key_newer {
+                entries[j] = prev.clone()
+                j -= 1u64
+            } else {
+                break
+            }
+        }
+        entries[j] = key
+        i += 1u64
+    }
+}
+
+priv struct SessionCandidate {
+    path: str
+    name: str
+}
+
+priv fn sort_candidates_desc(mut items: Vec<SessionCandidate>) {
+    let i: u64 = 1u64
+    while i < items.len() {
+        let key = items[i].clone()
+        let j = i
+        while j > 0u64 {
+            let prev = items[j - 1u64]
+            let newer = if key.name != prev.name {
+                key.name > prev.name
+            } else {
+                key.path > prev.path
+            }
+            if newer {
+                items[j] = prev.clone()
+                j -= 1u64
+            } else {
+                break
+            }
+        }
+        items[j] = key
+        i += 1u64
+    }
+}
+
+/// Scans an arbitrary Pi sessions directory (up to one nested subdir level),
+/// parses real JSONL metadata for the newest entries, and sorts newest-first.
+pub fn discover_sessions_in_dir(root: str) -> Vec<SessionEntry> needs { std.sys.Fs } {
+    if root == "" { return [] }
+    let top = try {
+        std.sys.Fs.list(root)?
+    } catch {
+        _ => return []
+    }
+    let candidates: Vec<SessionCandidate> = []
+    let i: u64 = 0u64
+    while i < top.len() {
+        let ent = top[i]
+        let full = "${root}/${ent.name}"
+        if ent.name.ends_with(".jsonl") {
+            candidates.push(SessionCandidate { path: full, name: ent.name.clone() })
+        } else if ent.kind is .Dir {
+            let sub = try {
+                std.sys.Fs.list(full)?
+            } catch {
+                _ => []
+            }
+            let j: u64 = 0u64
+            while j < sub.len() {
+                let sf = sub[j]
+                if sf.name.ends_with(".jsonl") {
+                    candidates.push(SessionCandidate { path: "${full}/${sf.name}", name: sf.name.clone() })
+                }
+                j += 1u64
+            }
+        }
+        i += 1u64
+    }
+    sort_candidates_desc(mut candidates)
+
+    let out: Vec<SessionEntry> = []
+    let k: u64 = 0u64
+    while k < candidates.len() && out.len() < SESSION_MAX_ENTRIES {
+        let c = candidates[k]
+        let sample = read_session_sample(c.path)
+        out.push(parse_session_metadata(c.path, sample))
+        k += 1u64
+    }
+    sort_sessions_newest_first(mut out)
+    out
+}
+
+/// Scans `~/.pi/agent/sessions` safely, returning `[]` if missing or unreadable.
+pub fn discover_sessions(home_dir: str) -> Vec<SessionEntry> needs { std.sys.Fs } {
+    if home_dir == "" { return [] }
+    discover_sessions_in_dir("${home_dir}/.pi/agent/sessions")
+}

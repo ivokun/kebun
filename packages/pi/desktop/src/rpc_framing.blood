@@ -1,0 +1,785 @@
+namespace pi_desktop
+
+/// Byte-buffered strict JSONL framer.
+///
+/// Splits records strictly on ASCII LF (`0x0A`) and strips at most one
+/// immediately preceding CR (`0x0D`). Multi-byte UTF-8 line/paragraph
+/// separators (`U+2028`, `U+2029`) are preserved inside JSON strings and never
+/// treated as record boundaries.
+pub struct JsonlFramer {
+    buf: Vec<u8> = []
+}
+
+pub fn JsonlFramer.new() -> JsonlFramer {
+    JsonlFramer {}
+}
+
+pub fn JsonlFramer.pending_len(f: JsonlFramer) -> u64 {
+    f.buf.len()
+}
+
+priv fn bytes_to_lossy_str(src: [u8]) -> str {
+    let b = std.bytes.Bytes.with_capacity(src.len())
+    let i: u64 = 0u64
+    while i < src.len() {
+        b.push_byte(src[i])
+        i += 1u64
+    }
+    b.into_str_lossy()
+}
+
+/// Feeds raw bytes into the framer and returns every complete non-empty line.
+pub fn JsonlFramer.push_bytes(mut f: JsonlFramer, chunk: [u8]) -> Vec<str> {
+    let out: Vec<str> = []
+    let i: u64 = 0u64
+    while i < chunk.len() {
+        let byte = chunk[i]
+        if byte == 0x0Au8 {
+            let end = f.buf.len()
+            if end > 0u64 && f.buf[end - 1u64] == 0x0Du8 {
+                end -= 1u64
+            }
+            if end > 0u64 {
+                let line = bytes_to_lossy_str(f.buf[0u64..end])
+                out.push(line)
+            }
+            f.buf.clear()
+        } else {
+            f.buf.push(byte)
+        }
+        i += 1u64
+    }
+    out
+}
+
+/// Returns and clears any trailing unterminated bytes at EOF.
+pub fn JsonlFramer.flush_remainder(mut f: JsonlFramer) -> Option<str> {
+    let end = f.buf.len()
+    if end > 0u64 && f.buf[end - 1u64] == 0x0Du8 {
+        end -= 1u64
+    }
+    if end == 0u64 {
+        f.buf.clear()
+        return .None
+    }
+    let line = bytes_to_lossy_str(f.buf[0u64..end])
+    f.buf.clear()
+    .Some(line)
+}
+
+/// Encodes one outbound `RpcCommand` as a compact single-line JSON record terminated with `\n`.
+/// Returns `""` for worker-control variants (`Shutdown`, `Restart`), which are never written on stdin.
+pub fn encode_command(cmd: RpcCommand) -> str {
+    let w = std.json.Writer.new()
+    match cmd {
+        .Shutdown | .Restart { .. } => return ""
+        .Prompt { id, message, streaming_behavior } => {
+            w.begin_object()
+            if id != "" { w.field_str("id", id) }
+            w.field_str("type", "prompt")
+            w.field_str("message", message)
+            match streaming_behavior {
+                .Some(StreamingBehavior.Steer) => w.field_str("streamingBehavior", "steer")
+                .Some(StreamingBehavior.FollowUp) => w.field_str("streamingBehavior", "followUp")
+                .None => {}
+            }
+            w.end_object()
+        }
+        .Steer { id, message } => {
+            w.begin_object()
+            if id != "" { w.field_str("id", id) }
+            w.field_str("type", "steer")
+            w.field_str("message", message)
+            w.end_object()
+        }
+        .FollowUp { id, message } => {
+            w.begin_object()
+            if id != "" { w.field_str("id", id) }
+            w.field_str("type", "follow_up")
+            w.field_str("message", message)
+            w.end_object()
+        }
+        .Abort { id } => {
+            w.begin_object()
+            if id != "" { w.field_str("id", id) }
+            w.field_str("type", "abort")
+            w.end_object()
+        }
+        .ClearQueue { id } => {
+            w.begin_object()
+            if id != "" { w.field_str("id", id) }
+            w.field_str("type", "clear_queue")
+            w.end_object()
+        }
+        .NewSession { id, parent_session } => {
+            w.begin_object()
+            if id != "" { w.field_str("id", id) }
+            w.field_str("type", "new_session")
+            if parent_session is .Some(p) {
+                w.field_str("parentSession", p)
+            }
+            w.end_object()
+        }
+        .SwitchSession { id, session_path } => {
+            w.begin_object()
+            if id != "" { w.field_str("id", id) }
+            w.field_str("type", "switch_session")
+            w.field_str("sessionPath", session_path)
+            w.end_object()
+        }
+        .SetSessionName { id, name } => {
+            w.begin_object()
+            if id != "" { w.field_str("id", id) }
+            w.field_str("type", "set_session_name")
+            w.field_str("name", name)
+            w.end_object()
+        }
+        .GetState { id } => {
+            w.begin_object()
+            if id != "" { w.field_str("id", id) }
+            w.field_str("type", "get_state")
+            w.end_object()
+        }
+        .GetMessages { id } => {
+            w.begin_object()
+            if id != "" { w.field_str("id", id) }
+            w.field_str("type", "get_messages")
+            w.end_object()
+        }
+        .GetAvailableModels { id } => {
+            w.begin_object()
+            if id != "" { w.field_str("id", id) }
+            w.field_str("type", "get_available_models")
+            w.end_object()
+        }
+        .SetModel { id, provider, model_id } => {
+            w.begin_object()
+            if id != "" { w.field_str("id", id) }
+            w.field_str("type", "set_model")
+            w.field_str("provider", provider)
+            w.field_str("modelId", model_id)
+            w.end_object()
+        }
+        .GetAvailableThinkingLevels { id } => {
+            w.begin_object()
+            if id != "" { w.field_str("id", id) }
+            w.field_str("type", "get_available_thinking_levels")
+            w.end_object()
+        }
+        .SetThinkingLevel { id, level } => {
+            w.begin_object()
+            if id != "" { w.field_str("id", id) }
+            w.field_str("type", "set_thinking_level")
+            w.field_str("level", level)
+            w.end_object()
+        }
+        .GetSessionStats { id } => {
+            w.begin_object()
+            if id != "" { w.field_str("id", id) }
+            w.field_str("type", "get_session_stats")
+            w.end_object()
+        }
+        .Compact { id, custom_instructions } => {
+            w.begin_object()
+            if id != "" { w.field_str("id", id) }
+            w.field_str("type", "compact")
+            if custom_instructions is .Some(ci) {
+                w.field_str("customInstructions", ci)
+            }
+            w.end_object()
+        }
+        .Bash { id, command, exclude_from_context } => {
+            w.begin_object()
+            if id != "" { w.field_str("id", id) }
+            w.field_str("type", "bash")
+            w.field_str("command", command)
+            if exclude_from_context {
+                w.field_bool("excludeFromContext", true)
+            }
+            w.end_object()
+        }
+        .AbortBash { id } => {
+            w.begin_object()
+            if id != "" { w.field_str("id", id) }
+            w.field_str("type", "abort_bash")
+            w.end_object()
+        }
+        .ExtUiValue { id, value } => {
+            w.begin_object()
+            w.field_str("type", "extension_ui_response")
+            w.field_str("id", id)
+            w.field_str("value", value)
+            w.end_object()
+        }
+        .ExtUiConfirm { id, confirmed } => {
+            w.begin_object()
+            w.field_str("type", "extension_ui_response")
+            w.field_str("id", id)
+            w.field_bool("confirmed", confirmed)
+            w.end_object()
+        }
+        .ExtUiCancel { id } => {
+            w.begin_object()
+            w.field_str("type", "extension_ui_response")
+            w.field_str("id", id)
+            w.field_bool("cancelled", true)
+            w.end_object()
+        }
+    }
+    w.newline()
+    w.finish()
+}
+
+// ── JSON Value extraction helpers ──────────────────────────────────────────
+
+priv fn j_get_str(v: std.json.Value, key: str) -> str {
+    match v.get_view(key) {
+        .Some(field) => match field.as_str() {
+            .Some(s) => s
+            .None => ""
+        }
+        .None => ""
+    }
+}
+
+priv fn j_get_str_opt(v: std.json.Value, key: str) -> Option<str> {
+    match v.get_view(key) {
+        .Some(field) => field.as_str()
+        .None => .None
+    }
+}
+
+priv fn j_get_bool(v: std.json.Value, key: str) -> bool {
+    match v.get_view(key) {
+        .Some(field) => match field.as_bool() {
+            .Some(b) => b
+            .None => false
+        }
+        .None => false
+    }
+}
+
+priv fn j_get_u64(v: std.json.Value, key: str) -> u64 {
+    match v.get_view(key) {
+        .Some(field) => match field.as_u64() {
+            .Some(n) => n
+            .None => 0u64
+        }
+        .None => 0u64
+    }
+}
+
+priv fn j_get_u64_opt(v: std.json.Value, key: str) -> Option<u64> {
+    match v.get_view(key) {
+        .Some(field) => field.as_u64()
+        .None => .None
+    }
+}
+
+priv fn j_get_f64(v: std.json.Value, key: str) -> f64 {
+    match v.get_view(key) {
+        .Some(field) => match field.as_f64() {
+            .Some(n) => n
+            .None => 0.0
+        }
+        .None => 0.0
+    }
+}
+
+priv fn j_get_f64_opt(v: std.json.Value, key: str) -> Option<f64> {
+    match v.get_view(key) {
+        .Some(field) => field.as_f64()
+        .None => .None
+    }
+}
+
+priv fn j_get_raw(v: std.json.Value, key: str) -> str {
+    match v.get_view(key) {
+        .Some(field) => std.json.encode(field)
+        .None => ""
+    }
+}
+
+priv fn j_str_list(v: std.json.Value) -> Vec<str> {
+    let out: Vec<str> = []
+    match v {
+        .List { items } => {
+            let i: u64 = 0u64
+            while i < items.len() {
+                if items[i].as_str() is .Some(s) {
+                    out.push(s)
+                }
+                i += 1u64
+            }
+        }
+        _ => {}
+    }
+    out
+}
+
+priv fn j_get_str_vec(v: std.json.Value, key: str) -> Vec<str> {
+    match v.get_view(key) {
+        .Some(field) => j_str_list(field)
+        .None => []
+    }
+}
+
+priv fn j_get_str_vec_opt(v: std.json.Value, key: str) -> Option<Vec<str>> {
+    match v.get_view(key) {
+        .Some(field) => match field {
+            .List { .. } => .Some(j_str_list(field))
+            _ => .None
+        }
+        .None => .None
+    }
+}
+
+priv fn decode_ext_ui(v: std.json.Value, raw_json: str) -> ExtUiKind {
+    let id = j_get_str(v, "id")
+    let method = j_get_str(v, "method")
+    match method {
+        "select" => .Select {
+            id
+            title: j_get_str(v, "title")
+            options: j_get_str_vec(v, "options")
+            timeout_ms: j_get_u64_opt(v, "timeout")
+        }
+        "confirm" => .Confirm {
+            id
+            title: j_get_str(v, "title")
+            message: j_get_str(v, "message")
+            timeout_ms: j_get_u64_opt(v, "timeout")
+        }
+        "input" => .Input {
+            id
+            title: j_get_str(v, "title")
+            placeholder: j_get_str(v, "placeholder")
+            timeout_ms: j_get_u64_opt(v, "timeout")
+        }
+        "editor" => .Editor {
+            id
+            title: j_get_str(v, "title")
+            prefill: j_get_str(v, "prefill")
+            timeout_ms: j_get_u64_opt(v, "timeout")
+        }
+        "notify" => {
+            let nt = j_get_str(v, "notifyType")
+            .Notify {
+                id
+                message: j_get_str(v, "message")
+                notify_type: if nt == "" { "info" } else { nt }
+            }
+        }
+        "setStatus" => .SetStatus {
+            id
+            status_key: j_get_str(v, "statusKey")
+            status_text: j_get_str_opt(v, "statusText")
+        }
+        "setWidget" => {
+            let placement = j_get_str(v, "widgetPlacement")
+            .SetWidget {
+                id
+                widget_key: j_get_str(v, "widgetKey")
+                widget_lines: j_get_str_vec_opt(v, "widgetLines")
+                widget_placement: if placement == "" { "aboveEditor" } else { placement }
+            }
+        }
+        "setTitle" => .SetTitle {
+            id
+            title: j_get_str(v, "title")
+        }
+        "set_editor_text" => .SetEditorText {
+            id
+            text: j_get_str(v, "text")
+        }
+        _ => .Unknown { id, method, raw_json: raw_json.clone() }
+    }
+}
+
+priv fn decode_message_update(v: std.json.Value, raw_line: str) -> RpcInbound {
+    let ev = match v.get_view("assistantMessageEvent") {
+        .Some(field) => field
+        .None => return .ProtocolError { reason: "message_update missing assistantMessageEvent", raw_line: raw_line.clone() }
+    }
+    let kind = j_get_str(ev, "type")
+    let content_index = j_get_u64(ev, "contentIndex")
+    match kind {
+        "text_start" => .TextStart { content_index }
+        "text_delta" => .TextDelta { content_index, delta: j_get_str(ev, "delta") }
+        "text_end" => .TextEnd { content_index, content: j_get_str(ev, "content") }
+        "thinking_start" => .ThinkingStart { content_index }
+        "thinking_delta" => .ThinkingDelta { content_index, delta: j_get_str(ev, "delta") }
+        "thinking_end" => .ThinkingEnd { content_index, content: j_get_str(ev, "content") }
+        "toolcall_start" => .ToolCallStart {
+            content_index
+            call_id: j_get_str(ev, "id")
+            tool_name: j_get_str(ev, "toolName")
+        }
+        "toolcall_delta" => .ToolCallDelta { content_index, delta: j_get_str(ev, "delta") }
+        "toolcall_end" => {
+            let call_id = ""
+            let tool_name = ""
+            let args_json = ""
+            if ev.get_view("toolCall") is .Some(tc) {
+                call_id = j_get_str(tc, "id")
+                tool_name = j_get_str(tc, "name")
+                args_json = j_get_raw(tc, "arguments")
+            }
+            .ToolCallEnd { content_index, call_id, tool_name, args_json }
+        }
+        _ => .UnknownEvent { event_type: "message_update:${kind}", raw_json: raw_line.clone() }
+    }
+}
+
+/// Decodes one JSONL stdout line from `pi --mode rpc`.
+pub fn decode_inbound(line: str) -> RpcInbound {
+    let v = try {
+        std.json.Value.parse(line)?
+    } catch {
+        err => return .ProtocolError { reason: "invalid JSON: ${err}", raw_line: line.clone() }
+    }
+    if !v.is_object() {
+        return .ProtocolError { reason: "expected JSON object", raw_line: line.clone() }
+    }
+    let msg_type = j_get_str(v, "type")
+    if msg_type == "" {
+        return .ProtocolError { reason: "missing 'type' field", raw_line: line.clone() }
+    }
+    match msg_type {
+        "response" => .Response {
+            id: j_get_str(v, "id")
+            command: j_get_str(v, "command")
+            success: j_get_bool(v, "success")
+            error: j_get_str(v, "error")
+            data_json: j_get_raw(v, "data")
+        }
+        "agent_start" => .AgentStart
+        "agent_end" => .AgentEnd { will_retry: j_get_bool(v, "willRetry") }
+        "agent_settled" => .AgentSettled { aborted: j_get_bool(v, "aborted") }
+        "turn_start" => .TurnStart
+        "turn_end" => .TurnEnd {
+            message_json: j_get_raw(v, "message")
+            tool_results_json: j_get_raw(v, "toolResults")
+        }
+        "message_start" => {
+            let role = match v.get_view("message") {
+                .Some(m) => j_get_str(m, "role")
+                .None => ""
+            }
+            .MessageStart { role, message_json: j_get_raw(v, "message") }
+        }
+        "message_end" => {
+            let role = match v.get_view("message") {
+                .Some(m) => j_get_str(m, "role")
+                .None => ""
+            }
+            .MessageEnd { role, message_json: j_get_raw(v, "message") }
+        }
+        "message_update" => decode_message_update(v, line)
+        "tool_execution_start" => .ToolExecStart {
+            tool_call_id: j_get_str(v, "toolCallId")
+            tool_name: j_get_str(v, "toolName")
+            args_json: j_get_raw(v, "args")
+        }
+        "tool_execution_update" => .ToolExecUpdate {
+            tool_call_id: j_get_str(v, "toolCallId")
+            tool_name: j_get_str(v, "toolName")
+            partial_result_json: j_get_raw(v, "partialResult")
+        }
+        "tool_execution_end" => .ToolExecEnd {
+            tool_call_id: j_get_str(v, "toolCallId")
+            tool_name: j_get_str(v, "toolName")
+            result_json: j_get_raw(v, "result")
+            is_error: j_get_bool(v, "isError")
+            duration_ms: j_get_u64_opt(v, "durationMs")
+        }
+        "queue_update" => .QueueUpdate {
+            steering: j_get_str_vec(v, "steering")
+            follow_up: j_get_str_vec(v, "followUp")
+        }
+        "compaction_start" => .CompactionStart { reason: j_get_str(v, "reason") }
+        "compaction_end" => {
+            let summary = match v.get_view("result") {
+                .Some(r) => j_get_str(r, "summary")
+                .None => ""
+            }
+            .CompactionEnd {
+                reason: j_get_str(v, "reason")
+                aborted: j_get_bool(v, "aborted")
+                will_retry: j_get_bool(v, "willRetry")
+                error_message: j_get_str(v, "errorMessage")
+                summary
+            }
+        }
+        "auto_retry_start" => .AutoRetryStart {
+            attempt: j_get_u64(v, "attempt")
+            max_attempts: j_get_u64(v, "maxAttempts")
+            delay_ms: j_get_u64(v, "delayMs")
+            error_message: j_get_str(v, "errorMessage")
+        }
+        "auto_retry_end" => .AutoRetryEnd {
+            success: j_get_bool(v, "success")
+            attempt: j_get_u64(v, "attempt")
+            final_error: j_get_str(v, "finalError")
+        }
+        "bash_execution_update" => .BashExecUpdate {
+            id: j_get_str(v, "id")
+            delta: j_get_str(v, "delta")
+        }
+        "session_info_changed" => .SessionInfoChanged {
+            name: j_get_str_opt(v, "name")
+        }
+        "thinking_level_changed" => .ThinkingLevelChanged {
+            level: j_get_str(v, "level")
+        }
+        "extension_error" => .ExtensionError {
+            extension_path: j_get_str(v, "extensionPath")
+            event: j_get_str(v, "event")
+            error: j_get_str(v, "error")
+        }
+        "extension_ui_request" => .ExtUiRequest {
+            req: decode_ext_ui(v, line)
+        }
+        _ => .UnknownEvent { event_type: msg_type, raw_json: line.clone() }
+    }
+}
+
+// ── Response `data` decoders ───────────────────────────────────────────────
+
+priv fn model_from_value(v: std.json.Value) -> Option<ModelInfo> {
+    if !v.is_object() { return .None }
+    .Some(ModelInfo {
+        id: j_get_str(v, "id")
+        name: j_get_str(v, "name")
+        provider: j_get_str(v, "provider")
+        api: j_get_str(v, "api")
+        reasoning: j_get_bool(v, "reasoning")
+        context_window: j_get_u64(v, "contextWindow")
+        max_tokens: j_get_u64(v, "maxTokens")
+    })
+}
+
+pub fn decode_model_info(json: str) -> Option<ModelInfo> {
+    if json == "" { return .None }
+    let v = try {
+        std.json.Value.parse(json)?
+    } catch {
+        _ => return .None
+    }
+    model_from_value(v)
+}
+
+pub fn decode_session_state(data_json: str) -> std.Result<SessionState, str> {
+    let v = try {
+        std.json.Value.parse(data_json)?
+    } catch {
+        err => return .Err { error: "invalid get_state JSON: ${err}" }
+    }
+    if !v.is_object() { return .Err { error: "get_state data is not an object" } }
+    let model = match v.get_view("model") {
+        .Some(m) => model_from_value(m)
+        .None => Option<ModelInfo>.None
+    }
+    .Ok {
+        value: SessionState {
+            model
+            thinking_level: j_get_str(v, "thinkingLevel")
+            is_streaming: j_get_bool(v, "isStreaming")
+            is_compacting: j_get_bool(v, "isCompacting")
+            steering_mode: j_get_str(v, "steeringMode")
+            follow_up_mode: j_get_str(v, "followUpMode")
+            session_file: j_get_str(v, "sessionFile")
+            session_id: j_get_str(v, "sessionId")
+            session_name: j_get_str(v, "sessionName")
+            auto_compaction_enabled: j_get_bool(v, "autoCompactionEnabled")
+            message_count: j_get_u64(v, "messageCount")
+            pending_message_count: j_get_u64(v, "pendingMessageCount")
+        }
+    }
+}
+
+pub fn decode_available_models(data_json: str) -> std.Result<Vec<ModelInfo>, str> {
+    let v = try {
+        std.json.Value.parse(data_json)?
+    } catch {
+        err => return .Err { error: "invalid get_available_models JSON: ${err}" }
+    }
+    if !v.is_object() { return .Err { error: "get_available_models data is not an object" } }
+    let models: Vec<ModelInfo> = []
+    match v.get_view("models") {
+        .Some(std.json.Value.List { items }) => {
+            let i: u64 = 0u64
+            while i < items.len() {
+                if model_from_value(items[i]) is .Some(m) {
+                    models.push(m)
+                }
+                i += 1u64
+            }
+        }
+        _ => {}
+    }
+    .Ok { value: models }
+}
+
+pub fn decode_available_thinking_levels(data_json: str) -> std.Result<Vec<str>, str> {
+    let v = try {
+        std.json.Value.parse(data_json)?
+    } catch {
+        err => return .Err { error: "invalid get_available_thinking_levels JSON: ${err}" }
+    }
+    if !v.is_object() { return .Err { error: "get_available_thinking_levels data is not an object" } }
+    .Ok { value: j_get_str_vec(v, "levels") }
+}
+
+pub fn decode_session_stats(data_json: str) -> std.Result<SessionStats, str> {
+    let v = try {
+        std.json.Value.parse(data_json)?
+    } catch {
+        err => return .Err { error: "invalid get_session_stats JSON: ${err}" }
+    }
+    if !v.is_object() { return .Err { error: "get_session_stats data is not an object" } }
+    let input_tokens: u64 = 0u64
+    let output_tokens: u64 = 0u64
+    let cache_read_tokens: u64 = 0u64
+    let cache_write_tokens: u64 = 0u64
+    let total_tokens: u64 = 0u64
+    if v.get_view("tokens") is .Some(tok) {
+        input_tokens = j_get_u64(tok, "input")
+        output_tokens = j_get_u64(tok, "output")
+        cache_read_tokens = j_get_u64(tok, "cacheRead")
+        cache_write_tokens = j_get_u64(tok, "cacheWrite")
+        total_tokens = j_get_u64(tok, "total")
+    }
+    let has_context_usage = false
+    let context_tokens: Option<u64> = .None
+    let context_window: u64 = 0u64
+    let context_percent: Option<f64> = .None
+    if v.get_view("contextUsage") is .Some(cu) {
+        if cu.is_object() {
+            has_context_usage = true
+            context_tokens = j_get_u64_opt(cu, "tokens")
+            context_window = j_get_u64(cu, "contextWindow")
+            context_percent = j_get_f64_opt(cu, "percent")
+        }
+    }
+    .Ok {
+        value: SessionStats {
+            session_file: j_get_str(v, "sessionFile")
+            session_id: j_get_str(v, "sessionId")
+            user_messages: j_get_u64(v, "userMessages")
+            assistant_messages: j_get_u64(v, "assistantMessages")
+            tool_calls: j_get_u64(v, "toolCalls")
+            tool_results: j_get_u64(v, "toolResults")
+            total_messages: j_get_u64(v, "totalMessages")
+            input_tokens
+            output_tokens
+            cache_read_tokens
+            cache_write_tokens
+            total_tokens
+            cost: j_get_f64(v, "cost")
+            has_context_usage
+            context_tokens
+            context_window
+            context_percent
+        }
+    }
+}
+
+pub fn decode_clear_queue(data_json: str) -> std.Result<ClearQueueData, str> {
+    let v = try {
+        std.json.Value.parse(data_json)?
+    } catch {
+        err => return .Err { error: "invalid clear_queue JSON: ${err}" }
+    }
+    if !v.is_object() { return .Err { error: "clear_queue data is not an object" } }
+    .Ok {
+        value: ClearQueueData {
+            steering: j_get_str_vec(v, "steering")
+            follow_up: j_get_str_vec(v, "followUp")
+        }
+    }
+}
+
+pub fn response_was_cancelled(data_json: str) -> bool {
+    if data_json == "" { return false }
+    let v = try {
+        std.json.Value.parse(data_json)?
+    } catch {
+        _ => return false
+    }
+    if !v.is_object() { return false }
+    j_get_bool(v, "cancelled")
+}
+
+priv fn decode_chat_message(v: std.json.Value) -> ChatHistoryMessage {
+    let role = j_get_str(v, "role")
+    let text = ""
+    let thinking = ""
+    let tool_calls: Vec<ToolCallSummary> = []
+    let is_error = j_get_bool(v, "isError")
+    let tool_call_id = j_get_str(v, "toolCallId")
+    let tool_name = j_get_str(v, "toolName")
+    let duration_ms = j_get_u64_opt(v, "durationMs")
+
+    match v.get_view("content") {
+        .Some(std.json.Value.Str { value }) => text = value.clone()
+        .Some(std.json.Value.List { items }) => {
+            let i: u64 = 0u64
+            while i < items.len() {
+                let block = items[i]
+                let btype = j_get_str(block, "type")
+                match btype {
+                    "text" => {
+                        let t = j_get_str(block, "text")
+                        if t != "" {
+                            if text != "" { text.push("\n") }
+                            text.push(t)
+                        }
+                    }
+                    "thinking" => {
+                        let t = j_get_str(block, "thinking")
+                        if t != "" {
+                            if thinking != "" { thinking.push("\n") }
+                            thinking.push(t)
+                        }
+                    }
+                    "toolCall" => {
+                        tool_calls.push(ToolCallSummary {
+                            id: j_get_str(block, "id")
+                            name: j_get_str(block, "name")
+                            args_json: j_get_raw(block, "arguments")
+                        })
+                    }
+                    _ => {}
+                }
+                i += 1u64
+            }
+        }
+        _ => {}
+    }
+
+    ChatHistoryMessage { role, text, thinking, tool_calls, is_error, tool_call_id, tool_name, duration_ms }
+}
+
+pub fn decode_messages(data_json: str) -> std.Result<Vec<ChatHistoryMessage>, str> {
+    let v = try {
+        std.json.Value.parse(data_json)?
+    } catch {
+        err => return .Err { error: "invalid get_messages JSON: ${err}" }
+    }
+    if !v.is_object() { return .Err { error: "get_messages data is not an object" } }
+    let out: Vec<ChatHistoryMessage> = []
+    match v.get_view("messages") {
+        .Some(std.json.Value.List { items }) => {
+            let i: u64 = 0u64
+            while i < items.len() {
+                if items[i].is_object() {
+                    out.push(decode_chat_message(items[i]))
+                }
+                i += 1u64
+            }
+        }
+        _ => {}
+    }
+    .Ok { value: out }
+}

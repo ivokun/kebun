@@ -1,0 +1,62 @@
+namespace pi_desktop
+
+test "parse_markdown handles headings, paragraphs, lists, quotes, rules, and code blocks" {
+    let doc = "# Title\n\nHello **world** and *pi* with `code` and [docs](https://example.com).\n\n- first item\n  - nested\n1. step one\n\n> note line 1\n> note line 2\n\n---\n\n```rust\nfn main() {}\n```\n"
+    let blocks = parse_markdown(doc)
+    assert blocks.len() == 8u64
+
+    match blocks[0u64] {
+        .Heading { level, text } => assert level == 1u8 && text == "Title"
+        _ => assert false
+    }
+    match blocks[1u64] {
+        .Paragraph { spans } => {
+            assert md_spans_plain(spans) == "Hello world and pi with code and docs."
+        }
+        _ => assert false
+    }
+    match blocks[2u64] {
+        .BulletItem { indent, spans } => {
+            assert indent == 0u64 && md_spans_plain(spans) == "first item"
+        }
+        _ => assert false
+    }
+    match blocks[3u64] {
+        .BulletItem { indent, spans } => {
+            assert indent == 1u64 && md_spans_plain(spans) == "nested"
+        }
+        _ => assert false
+    }
+    match blocks[4u64] {
+        .OrderedItem { num, spans } => {
+            assert num == "1" && md_spans_plain(spans) == "step one"
+        }
+        _ => assert false
+    }
+    match blocks[5u64] {
+        .Blockquote { text } => assert text == "note line 1\nnote line 2"
+        _ => assert false
+    }
+    assert blocks[6u64] is .HorizontalRule
+    match blocks[7u64] {
+        .CodeBlock { lang, code } => assert lang == "rust" && code == "fn main() {}"
+        _ => assert false
+    }
+}
+
+test "parse_markdown handles partial streaming input and unclosed code fences safely" {
+    let partial = "Here is **unclosed bold and `unclosed\n\n```nix\n{ pkgs ? import <nixpkgs> {} }:"
+    let blocks = parse_markdown(partial)
+    assert blocks.len() == 2u64
+    match blocks[0u64] {
+        .Paragraph { spans } => assert md_spans_plain(spans).contains("**unclosed bold")
+        _ => assert false
+    }
+    match blocks[1u64] {
+        .CodeBlock { lang, code } => {
+            assert lang == "nix"
+            assert code.contains("pkgs")
+        }
+        _ => assert false
+    }
+}

@@ -1,0 +1,242 @@
+namespace pi_desktop
+
+/// Classification of one line inside a unified diff preview.
+@derive(Copy, Eq, Show)
+pub enum DiffLineKind {
+    Header
+    Hunk
+    Add
+    Del
+    Context
+}
+
+/// One parsed line in a `FileDiff`.
+pub struct DiffLine {
+    pub kind: DiffLineKind
+    pub text: str
+}
+
+/// One file's diff preview (from tool execution or `git diff --no-color`).
+pub struct FileDiff {
+    pub path: str
+    pub summary: str
+    pub lines: Vec<DiffLine> = []
+}
+
+priv fn split_lf_lines(raw: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let start: u64 = 0u64
+    let i: u64 = 0u64
+    while i < raw.len() {
+        if raw.byte(i) == 0x0Au8 {
+            let end = i
+            if end > start && raw.byte(end - 1u64) == 0x0Du8 {
+                end -= 1u64
+            }
+            out.push(raw[start..end].clone())
+            start = i + 1u64
+        }
+        i += 1u64
+    }
+    if start < raw.len() {
+        let end = raw.len()
+        if end > start && raw.byte(end - 1u64) == 0x0Du8 {
+            end -= 1u64
+        }
+        out.push(raw[start..end].clone())
+    }
+    out
+}
+
+priv fn classify_diff_line(line: str) -> DiffLineKind {
+    if line.starts_with("@@") { return .Hunk }
+    if line.starts_with("+++") || line.starts_with("---") || line.starts_with("diff --git ")
+        || line.starts_with("index ") || line.starts_with("new file mode")
+        || line.starts_with("deleted file mode") {
+        return .Header
+    }
+    if line.starts_with("+") { return .Add }
+    if line.starts_with("-") { return .Del }
+    .Context
+}
+
+priv fn parse_diff_git_path(line: str) -> str {
+    // Expected shape: `diff --git a/path b/path`
+    let marker = " b/"
+    if (try line.find(marker)).ok() is .Some(pos) {
+        let start = pos + marker.len()
+        if start < line.len() {
+            return line[start..line.len()].clone()
+        }
+    }
+    ""
+}
+
+priv fn summarize_lines(lines: Vec<DiffLine>) -> str {
+    let adds: u64 = 0u64
+    let dels: u64 = 0u64
+    let i: u64 = 0u64
+    while i < lines.len() {
+        match lines[i].kind {
+            .Add => adds += 1u64
+            .Del => dels += 1u64
+            _ => {}
+        }
+        i += 1u64
+    }
+    "+${adds} -${dels}"
+}
+
+/// Parses `git diff` / unified diff text into per-file `FileDiff` entries.
+pub fn parse_unified_diff(raw: str) -> Vec<FileDiff> {
+    if raw.trim() == "" { return [] }
+    let lines = split_lf_lines(raw)
+    let files: Vec<FileDiff> = []
+    let cur_path = ""
+    let cur_lines: Vec<DiffLine> = []
+    let has_file = false
+
+    let i: u64 = 0u64
+    while i < lines.len() {
+        let line = lines[i]
+        if line.starts_with("diff --git ") {
+            if has_file {
+                let sum = summarize_lines(cur_lines)
+                files.push(FileDiff {
+                    path: if cur_path != "" { cur_path.clone() } else { "diff" }
+                    summary: sum
+                    lines: cur_lines.clone()
+                })
+                cur_lines.clear()
+            }
+            has_file = true
+            cur_path = parse_diff_git_path(line)
+            cur_lines.push(DiffLine { kind: .Header, text: line.clone() })
+        } else if line.starts_with("+++ b/") {
+            if !has_file { has_file = true }
+            let p = line[6u64..line.len()].clone()
+            if p != "" { cur_path = p }
+            cur_lines.push(DiffLine { kind: .Header, text: line.clone() })
+        } else if line.starts_with("+++ ") {
+            if !has_file { has_file = true }
+            let p = line[4u64..line.len()].clone()
+            if p != "" && p != "/dev/null" && cur_path == "" { cur_path = p }
+            cur_lines.push(DiffLine { kind: .Header, text: line.clone() })
+        } else if has_file || line.starts_with("---") || line.starts_with("@@") {
+            has_file = true
+            let kind = classify_diff_line(line)
+            cur_lines.push(DiffLine { kind, text: line.clone() })
+        }
+        i += 1u64
+    }
+
+    if has_file && cur_lines.len() > 0u64 {
+        let sum = summarize_lines(cur_lines)
+        files.push(FileDiff {
+            path: if cur_path != "" { cur_path } else { "diff" }
+            summary: sum
+            lines: cur_lines
+        })
+    }
+    files
+}
+
+priv fn dj_str(v: std.json.Value, key: str) -> str {
+    match v.get_view(key) {
+        .Some(field) => match field.as_str() {
+            .Some(s) => s
+            .None => ""
+        }
+        .None => ""
+    }
+}
+
+priv fn dj_str_any(v: std.json.Value, k1: str, k2: str) -> str {
+    let a = dj_str(v, k1)
+    if a != "" { a } else { dj_str(v, k2) }
+}
+
+priv fn push_prefixed_lines(mut out: Vec<DiffLine>, kind: DiffLineKind, prefix: str, text: str) {
+    if text == "" { return }
+    let lines = split_lf_lines(text)
+    let i: u64 = 0u64
+    while i < lines.len() {
+        out.push(DiffLine { kind, text: "${prefix}${lines[i]}" })
+        i += 1u64
+    }
+}
+
+priv fn extract_result_diff_text(result_json: str) -> str {
+    if result_json == "" { return "" }
+    let v = try {
+        std.json.Value.parse(result_json)?
+    } catch {
+        _ => return ""
+    }
+    if v.get_view("details") is .Some(det) {
+        let d = dj_str(det, "diff")
+        if d != "" { return d }
+    }
+    let direct = dj_str(v, "diff")
+    if direct != "" { return direct }
+    ""
+}
+
+/// Extracts a `FileDiff` from Pi `edit` or `write` tool invocations.
+/// Prefers an explicit unified diff in `result_json` (`details.diff` or `diff`),
+/// otherwise synthesizes `-`/`+` lines from `edit` (`oldText`/`newText` or
+/// `old_string`/`new_string`) or `write` (`content`).
+pub fn extract_tool_diff(tool_name: str, args_json: str, result_json: str) -> Option<FileDiff> {
+    if tool_name != "edit" && tool_name != "write" {
+        return .None
+    }
+
+    let path = ""
+    let old_text = ""
+    let new_text = ""
+    let content = ""
+    if args_json != "" {
+        if (try { std.json.Value.parse(args_json)? } catch { _ => std.json.Value.Null }) is std.json.Value.Object { .. } {
+            let av = try { std.json.Value.parse(args_json)? } catch { _ => std.json.Value.Null }
+            path = dj_str_any(av, "path", "file_path")
+            old_text = dj_str_any(av, "oldText", "old_string")
+            new_text = dj_str_any(av, "newText", "new_string")
+            content = dj_str(av, "content")
+        }
+    }
+
+    let raw_diff = extract_result_diff_text(result_json)
+    if raw_diff != "" {
+        let parsed = parse_unified_diff(raw_diff)
+        if parsed.len() > 0u64 {
+            let f = parsed[0u64]
+            let final_path = if f.path != "" && f.path != "diff" { f.path.clone() } else if path != "" { path } else { tool_name.clone() }
+            return .Some(FileDiff { path: final_path, summary: f.summary.clone(), lines: f.lines.clone() })
+        }
+    }
+
+    if tool_name == "edit" && (old_text != "" || new_text != "") {
+        let lines: Vec<DiffLine> = []
+        let header_path = if path != "" { path.clone() } else { "edit" }
+        lines.push(DiffLine { kind: .Header, text: "--- a/${header_path}" })
+        lines.push(DiffLine { kind: .Header, text: "+++ b/${header_path}" })
+        lines.push(DiffLine { kind: .Hunk, text: "@@ edit @@" })
+        push_prefixed_lines(mut lines, .Del, "-", old_text)
+        push_prefixed_lines(mut lines, .Add, "+", new_text)
+        let summary = summarize_lines(lines)
+        return .Some(FileDiff { path: header_path, summary, lines })
+    }
+
+    if tool_name == "write" && (content != "" || path != "") {
+        let lines: Vec<DiffLine> = []
+        let header_path = if path != "" { path.clone() } else { "write" }
+        lines.push(DiffLine { kind: .Header, text: "--- /dev/null" })
+        lines.push(DiffLine { kind: .Header, text: "+++ b/${header_path}" })
+        lines.push(DiffLine { kind: .Hunk, text: "@@ write @@" })
+        push_prefixed_lines(mut lines, .Add, "+", content)
+        let summary = summarize_lines(lines)
+        return .Some(FileDiff { path: header_path, summary, lines })
+    }
+
+    .None
+}

@@ -1,0 +1,223 @@
+namespace pi_desktop
+
+test "StderrRing bounds retained lines" {
+    let ring = StderrRing.new()
+    let i: u64 = 0u64
+    while i < STDERR_RING_MAX_LINES + 25u64 {
+        ring.push("err-${i}")
+        i += 1u64
+    }
+    assert ring.len() == STDERR_RING_MAX_LINES
+    assert ring.dropped() == 25u64
+}
+
+test "live Pi RPC subprocess responds to get_state and get_available_models and exits cleanly on EOF" {
+    let pi_bin = provide { std.sys.SystemEnv } { std.sys.Env.var("PI_DESKTOP_PI_BIN") } ?? ""
+    if pi_bin == "" {
+        return
+    }
+    let cwd = provide { std.sys.SystemEnv } { std.sys.Env.var("PWD") } ?? "."
+
+    provide { std.sys.SystemProcess, std.sys.Clock.Live, std.tasks.Tasks = std.tasks.PoolTasks } {
+        let client = RpcClient.new()
+        let args: Vec<str> = ["--mode", "rpc", "--no-session"]
+
+        let got_state = false
+        let got_models = false
+        let state_err = ""
+        let models_err = ""
+        let exit_code: Option<u8> = .None
+        let exit_summary = ""
+        let state_id = client.next_req_id()
+        let models_id = client.next_req_id()
+
+        scope {
+            let worker = fork { run_rpc_worker(client.tx, client.rx, pi_bin, args, cwd) }
+
+            assert client.send(.GetState { id: state_id.clone() })
+            assert client.send(.GetAvailableModels { id: models_id.clone() })
+
+            let waits: u64 = 0u64
+            while (!got_state || !got_models) && waits < 150u64 {
+                match client.recv_timeout(200_000_000u64) {
+                    .Some(ev) => match ev {
+                        .Response { id, command, success, data_json, .. } => {
+                            if id == state_id {
+                                if command == "get_state" && success {
+                                    match decode_session_state(data_json) {
+                                        .Ok { value } => {
+                                            if value.session_id != "" && !value.is_streaming {
+                                                got_state = true
+                                            } else {
+                                                state_err = "unexpected get_state payload"
+                                            }
+                                        }
+                                        .Err { error } => state_err = error
+                                    }
+                                } else {
+                                    state_err = "get_state failed"
+                                }
+                            } else if id == models_id {
+                                if command == "get_available_models" && success {
+                                    match decode_available_models(data_json) {
+                                        .Ok { .. } => got_models = true
+                                        .Err { error } => models_err = error
+                                    }
+                                } else {
+                                    models_err = "get_available_models failed"
+                                }
+                            }
+                        }
+                        .ProcessExited { code, summary, .. } => {
+                            exit_code = code
+                            exit_summary = summary
+                            break
+                        }
+                        _ => {}
+                    }
+                    .None => waits += 1u64
+                }
+            }
+
+            client.request_shutdown()
+
+            let shutdown_waits: u64 = 0u64
+            while exit_summary == "" && shutdown_waits < 50u64 {
+                match client.recv_timeout(200_000_000u64) {
+                    .Some(ev) => match ev {
+                        .ProcessExited { code, summary, .. } => {
+                            exit_code = code
+                            exit_summary = summary
+                        }
+                        _ => {}
+                    }
+                    .None => shutdown_waits += 1u64
+                }
+            }
+
+            let _ = std.tasks.Task.join(move worker)
+        }
+
+        client.close()
+
+        assert state_err == ""
+        assert models_err == ""
+        assert got_state
+        assert got_models
+        assert exit_code == .Some(0u8)
+    }
+}
+
+test "live Pi RPC subprocess survives 200ms idle past 10ms poll timeout and answers a second get_state" {
+    let pi_bin = provide { std.sys.SystemEnv } { std.sys.Env.var("PI_DESKTOP_PI_BIN") } ?? ""
+    if pi_bin == "" {
+        return
+    }
+    let cwd = provide { std.sys.SystemEnv } { std.sys.Env.var("PWD") } ?? "."
+
+    provide { std.sys.SystemProcess, std.sys.Clock.Live, std.tasks.Tasks = std.tasks.PoolTasks } {
+        let client = RpcClient.new()
+        let args: Vec<str> = ["--mode", "rpc", "--no-session"]
+
+        let got_first = false
+        let got_second = false
+        let saw_premature_exit = false
+        let exit_code: Option<u8> = .None
+        let exit_summary = ""
+        let id1 = client.next_req_id()
+        let id2 = client.next_req_id()
+
+        scope {
+            let worker = fork { run_rpc_worker(client.tx, client.rx, pi_bin, args, cwd) }
+
+            assert client.send(.GetState { id: id1.clone() })
+
+            let waits: u64 = 0u64
+            while !got_first && waits < 150u64 {
+                match client.recv_timeout(100_000_000u64) {
+                    .Some(ev) => match ev {
+                        .Response { id, command, success, .. } => {
+                            if id == id1 && command == "get_state" && success {
+                                got_first = true
+                            }
+                        }
+                        .ProcessExited { code, summary, .. } => {
+                            saw_premature_exit = true
+                            exit_code = code
+                            exit_summary = summary
+                            break
+                        }
+                        _ => {}
+                    }
+                    .None => waits += 1u64
+                }
+            }
+
+            // Idle for 200ms (20x the 10ms stdout poll timeout) without sending commands.
+            let idle_start = std.sys.Clock.now()
+            while !saw_premature_exit && std.sys.Clock.now() - idle_start < 200_000_000u64 {
+                match client.recv_timeout(20_000_000u64) {
+                    .Some(ev) => match ev {
+                        .ProcessExited { code, summary, .. } => {
+                            saw_premature_exit = true
+                            exit_code = code
+                            exit_summary = summary
+                            break
+                        }
+                        _ => {}
+                    }
+                    .None => {}
+                }
+            }
+
+            if !saw_premature_exit {
+                assert client.send(.GetState { id: id2.clone() })
+                let waits2: u64 = 0u64
+                while !got_second && waits2 < 150u64 {
+                    match client.recv_timeout(100_000_000u64) {
+                        .Some(ev) => match ev {
+                            .Response { id, command, success, .. } => {
+                                if id == id2 && command == "get_state" && success {
+                                    got_second = true
+                                }
+                            }
+                            .ProcessExited { code, summary, .. } => {
+                                saw_premature_exit = true
+                                exit_code = code
+                                exit_summary = summary
+                                break
+                            }
+                            _ => {}
+                        }
+                        .None => waits2 += 1u64
+                    }
+                }
+            }
+
+            client.request_shutdown()
+
+            let shutdown_waits: u64 = 0u64
+            while exit_summary == "" && shutdown_waits < 50u64 {
+                match client.recv_timeout(200_000_000u64) {
+                    .Some(ev) => match ev {
+                        .ProcessExited { code, summary, .. } => {
+                            exit_code = code
+                            exit_summary = summary
+                        }
+                        _ => {}
+                    }
+                    .None => shutdown_waits += 1u64
+                }
+            }
+
+            let _ = std.tasks.Task.join(move worker)
+        }
+
+        client.close()
+
+        assert !saw_premature_exit
+        assert got_first
+        assert got_second
+        assert exit_code == .Some(0u8)
+    }
+}

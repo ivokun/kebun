@@ -1,0 +1,197 @@
+namespace pi_desktop
+
+fn on_scene(mut s: AppState, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    let _ = reduce(mut s, move msg)
+    move cmds
+}
+
+test "parse_cli_args starts at index 0 (Blood std.os.args omits argv[0])" {
+    let cfg = parse_cli_args(
+        ["--cwd", "/tmp/proj", "--no-session", "--pi-bin", "/nix/store/pi/bin/pi", "--session", "/tmp/s.jsonl"],
+        "/default",
+        "pi",
+    )
+    assert cfg.cwd == "/tmp/proj"
+    assert cfg.no_session
+    assert cfg.pi_bin == "/nix/store/pi/bin/pi"
+    assert cfg.session == .Some("/tmp/s.jsonl")
+}
+
+test "split UI renders headlessly and handles theme, thinking/tool toggles, new session, submit, abort" {
+    let s = AppState.new("/repo", [SessionEntry { path: "/tmp/s1.jsonl", label: "s1.jsonl" }])
+    let _ = apply_rpc_inbound(mut s, .MessageStart { role: "assistant", message_json: "{}" })
+    let _ = apply_rpc_inbound(mut s, .ThinkingEnd { content_index: 0u64, content: "think" })
+    let _ = apply_rpc_inbound(mut s, .TextEnd { content_index: 1u64, content: "reply" })
+    let _ = apply_rpc_inbound(mut s, .ToolExecEnd {
+        tool_call_id: "t1"
+        tool_name: "bash"
+        result_json: "ok"
+        is_error: false
+        duration_ms: .Some(5u64)
+    })
+
+    let w = ui.Scene.open<Msg>(256u64, 1200.0, 800.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_app)
+
+    let theme_id = ui.key("frame").child("root").child("sidebar").child("sidebar-foot").child("theme")
+    w.input_with(mut s, .Activate { id: theme_id }, draw_app, on_scene)
+    assert s.theme == .Dark
+
+    s.banner_error = "old error"
+    let new_sess_id = ui.key("frame").child("root").child("sidebar").child("new-session")
+    w.input_with(mut s, .Activate { id: new_sess_id }, draw_app, on_scene)
+    assert s.banner_error == ""
+
+    // Collapse and reopen sidebar
+    let collapse_id = ui.key("frame").child("root").child("sidebar").child("brand").child("collapse-sidebar")
+    w.input_with(mut s, .Activate { id: collapse_id }, draw_app, on_scene)
+    assert !s.sidebar_open
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_app)
+    let reopen_id = ui.key("frame").child("root").child("main").child("topbar").child("breadcrumb").child("open-sidebar")
+    w.input_with(mut s, .Activate { id: reopen_id }, draw_app, on_scene)
+    assert s.sidebar_open
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_app)
+
+    let th_id = ui.key("frame").child("root").child("main").child("transcript").child("transcript-inner").child("chat-col").child("msg-0").child("thinking")
+    w.input_with(mut s, .Activate { id: th_id }, draw_app, on_scene)
+    let tool_id = ui.key("frame").child("root").child("main").child("transcript").child("transcript-inner").child("chat-col").child("msg-0").child("tools").child("tool-0")
+    w.input_with(mut s, .Activate { id: tool_id }, draw_app, on_scene)
+    match s.messages[0u64] {
+        .Assistant { data } => {
+            assert data.thinking_expanded
+            assert data.tool_calls[0u64].expanded
+        }
+        _ => assert false
+    }
+
+    // Segmented control switches streaming behavior directly
+    let fu_id = ui.key("frame").child("root").child("main").child("composer-wrap").child("composer-dock").child("composer-actions").child("composer-left").child("queue-seg").child("follow-up")
+    w.input_with(mut s, .Activate { id: fu_id }, draw_app, on_scene)
+    assert s.streaming_behavior == .FollowUp
+    let steer_id = ui.key("frame").child("root").child("main").child("composer-wrap").child("composer-dock").child("composer-actions").child("composer-left").child("queue-seg").child("steer")
+    w.input_with(mut s, .Activate { id: steer_id }, draw_app, on_scene)
+    assert s.streaming_behavior == .Steer
+
+    let _ = reduce(mut s, .SetComposer("hello pi"))
+    w.invalidate()
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_app)
+    let send_id = ui.key("frame").child("root").child("main").child("composer-wrap").child("composer-dock").child("composer-actions").child("send-stop").child("send")
+    w.input_with(mut s, .Activate { id: send_id }, draw_app, on_scene)
+    assert s.composer_text == ""
+    assert s.messages.len() == 2u64
+
+    // Streaming with empty composer morphs action button into filled Stop (■).
+    let _ = apply_rpc_inbound(mut s, .AgentStart)
+    w.invalidate()
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_app)
+    let composer_stop_id = ui.key("frame").child("root").child("main").child("composer-wrap").child("composer-dock").child("composer-actions").child("send-stop").child("stop")
+    w.input_with(mut s, .Activate { id: composer_stop_id }, draw_app, on_scene)
+    assert s.awaiting_clear_queue_restore
+
+    // Focus composer and press Enter to submit.
+    s.awaiting_clear_queue_restore = false
+    let _ = reduce(mut s, .SetComposer("via enter"))
+    w.invalidate()
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_app)
+    let field_id = ui.key("frame").child("root").child("main").child("composer-wrap").child("composer-dock").child("composer")
+    w.input_with(mut s, .Focus { id: field_id }, draw_app, on_scene)
+    w.input_with(mut s, .Key { key: ui.KeyIn.Enter, mods: ui.Mods {} }, draw_app, on_scene)
+    assert s.messages.len() == 3u64
+    assert s.composer_text == ""
+}
+
+test "headless UI handles Confirm modal, Model Picker selection, and Diff drawer" {
+    let s = AppState.new("/repo", [])
+    s.available_models = [
+        ModelInfo { id: "claude-sonnet", name: "Sonnet", provider: "anthropic", api: "messages", reasoning: true, context_window: 200000u64, max_tokens: 8192u64 },
+    ]
+    let _ = apply_rpc_inbound(mut s, .ToolExecEnd {
+        tool_call_id: "e1"
+        tool_name: "edit"
+        result_json: "{\"details\":{\"diff\":\"--- a/foo.nix\\n+++ b/foo.nix\\n@@ -1 +1 @@\\n-a\\n+b\\n\"}}"
+        is_error: false
+        duration_ms: .Some(3u64)
+    })
+
+    let w = ui.Scene.open<Msg>(256u64, 1200.0, 800.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_app)
+
+    // Open Diff drawer, select file tab, and close it
+    let diff_btn = ui.key("frame").child("root").child("main").child("topbar").child("topbar-right").child("diff-toggle")
+    w.input_with(mut s, .Activate { id: diff_btn }, draw_app, on_scene)
+    assert s.diff_open
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_app)
+    let f0 = ui.key("frame").child("diff-overlay").child("panel").child("files").child("f-0")
+    w.input_with(mut s, .Activate { id: f0 }, draw_app, on_scene)
+    assert s.diff_selected_path == "foo.nix"
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_app)
+    let diff_close = ui.key("frame").child("diff-overlay").child("panel").child("hdr").child("actions").child("close")
+    w.input_with(mut s, .Activate { id: diff_close }, draw_app, on_scene)
+    assert !s.diff_open
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_app)
+
+    // Open Model Picker (now in floating composer toolbar) and select a model
+    let model_btn = ui.key("frame").child("root").child("main").child("composer-wrap").child("composer-dock").child("composer-actions").child("composer-left").child("model-pill")
+    w.input_with(mut s, .Activate { id: model_btn }, draw_app, on_scene)
+    assert s.model_picker_open
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_app)
+    let m0 = ui.key("frame").child("model-picker").child("card").child("list").child("m-0")
+    w.input_with(mut s, .Activate { id: m0 }, draw_app, on_scene)
+    assert !s.model_picker_open
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_app)
+
+    // Push Confirm modal and click Approve (invalidate after mutating state outside input_with)
+    let _ = apply_rpc_inbound(mut s, .ExtUiRequest {
+        req: .Confirm { id: "c1", title: "Allow?", message: "Run tool", timeout_ms: .None }
+    })
+    w.invalidate()
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_app)
+    let approve = ui.key("frame").child("ext-modal").child("card").child("actions").child("approve")
+    w.input_with(mut s, .Activate { id: approve }, draw_app, on_scene)
+    assert s.pending_dialogs.len() == 0u64
+}
+
+test "empty state starter prompt card submits a user message" {
+    let s = AppState.new("/home/ivokun/kebun", [])
+    let w = ui.Scene.open<Msg>(256u64, 1200.0, 800.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_app)
+
+    let starter = ui.key("frame").child("root").child("main").child("transcript").child("transcript-inner").child("chat-col").child("welcome").child("starters").child("row-0").child("starter-0")
+    w.input_with(mut s, .Activate { id: starter }, draw_app, on_scene)
+    assert s.messages.len() == 1u64
+    match s.messages[0u64] {
+        .User { text } => assert text == "Summarize this project"
+        _ => assert false
+    }
+}
+
+test "global keyboard shortcuts Ctrl+B, Ctrl+K, Ctrl+,, Ctrl+N, and Esc work headlessly" {
+    let s = AppState.new("/home/ivokun/kebun", [])
+    s.banner_error = "stale"
+    let w = ui.Scene.open<Msg>(256u64, 1200.0, 800.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_app)
+
+    // Ctrl+B toggles sidebar
+    w.input_with(mut s, .Key { key: ui.KeyIn.Char { ch: 0x62u32 }, mods: ui.Mods { cmd: true } }, draw_app, on_scene)
+    assert !s.sidebar_open
+
+    // Ctrl+K toggles model picker; Esc closes it
+    w.input_with(mut s, .Key { key: ui.KeyIn.Char { ch: 0x6Bu32 }, mods: ui.Mods { cmd: true } }, draw_app, on_scene)
+    assert s.model_picker_open
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_app)
+    w.input_with(mut s, .Key { key: ui.KeyIn.Escape, mods: ui.Mods {} }, draw_app, on_scene)
+    assert !s.model_picker_open
+
+    // Ctrl+, toggles theme
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_app)
+    w.input_with(mut s, .Key { key: ui.KeyIn.Char { ch: 0x2Cu32 }, mods: ui.Mods { cmd: true } }, draw_app, on_scene)
+    assert s.theme == .Dark
+
+    // Ctrl+N triggers NewSession (clears banner_error)
+    w.input_with(mut s, .Key { key: ui.KeyIn.Char { ch: 0x6Eu32 }, mods: ui.Mods { cmd: true } }, draw_app, on_scene)
+    assert s.banner_error == ""
+}

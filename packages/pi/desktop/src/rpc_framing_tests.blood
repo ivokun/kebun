@@ -1,0 +1,284 @@
+namespace pi_desktop
+
+test "JsonlFramer splits strictly on LF, strips CR, handles chunked reads, skips empty lines" {
+    let f = JsonlFramer.new()
+    let l1 = f.push_bytes("{\"type\":\"agent_")
+    assert l1.len() == 0u64
+    assert f.pending_len() > 0u64
+
+    let l2 = f.push_bytes("start\"}\r\n\n{\"type\":\"turn_start\"}\n{\"type\":\"agent_settled\",\"aborted\":false}")
+    assert l2.len() == 2u64
+    assert l2[0u64] == "{\"type\":\"agent_start\"}"
+    assert l2[1u64] == "{\"type\":\"turn_start\"}"
+
+    let rem = f.flush_remainder()
+    assert rem == .Some("{\"type\":\"agent_settled\",\"aborted\":false}")
+    assert f.pending_len() == 0u64
+}
+
+priv fn push_str_bytes(mut dst: Vec<u8>, s: str) {
+    let i: u64 = 0u64
+    while i < s.len() {
+        dst.push(s.byte(i))
+        i += 1u64
+    }
+}
+
+test "JsonlFramer never splits on UTF-8 U+2028 or U+2029 inside JSON strings" {
+    let f = JsonlFramer.new()
+    let ls: Vec<u8> = [0xE2u8, 0x80u8, 0xA8u8] // U+2028 LINE SEPARATOR
+    let ps: Vec<u8> = [0xE2u8, 0x80u8, 0xA9u8] // U+2029 PARAGRAPH SEPARATOR
+    let chunk: Vec<u8> = []
+    push_str_bytes(mut chunk, "{\"type\":\"message_update\",\"assistantMessageEvent\":{\"type\":\"text_delta\",\"contentIndex\":0,\"delta\":\"a")
+    for b in ls { chunk.push(b) }
+    chunk.push(0x62u8) // 'b'
+    for b in ps { chunk.push(b) }
+    push_str_bytes(mut chunk, "c\"}}\n")
+
+    let lines = f.push_bytes(chunk.view_of())
+    assert lines.len() == 1u64
+    assert lines[0u64].contains("a\u{2028}b\u{2029}c")
+}
+
+test "encode_command produces valid single-line JSONL with escaping" {
+    let p = encode_command(.Prompt { id: "r1", message: "hi \"pi\"\nline2", streaming_behavior: .Some(.Steer) })
+    assert p.ends_with("\n")
+    let trimmed = p[0u64..(p.len() - 1u64)]
+    assert !trimmed.contains("\n")
+    let v = std.json.Value.parse(trimmed)?
+    assert v.get_view("id").get()?.as_str() == .Some("r1")
+    assert v.get_view("type").get()?.as_str() == .Some("prompt")
+    assert v.get_view("message").get()?.as_str() == .Some("hi \"pi\"\nline2")
+    assert v.get_view("streamingBehavior").get()?.as_str() == .Some("steer")
+
+    assert encode_command(.Shutdown) == ""
+    assert encode_command(.Restart { args: ["--mode", "rpc"] }) == ""
+
+    let fu = encode_command(.Prompt { id: "r2", message: "later", streaming_behavior: .Some(.FollowUp) })
+    let v2 = std.json.Value.parse(fu[0u64..(fu.len() - 1u64)])?
+    assert v2.get_view("streamingBehavior").get()?.as_str() == .Some("followUp")
+
+    let sm = encode_command(.SetModel { id: "r3", provider: "anthropic", model_id: "claude-sonnet" })
+    let v3 = std.json.Value.parse(sm[0u64..(sm.len() - 1u64)])?
+    assert v3.get_view("type").get()?.as_str() == .Some("set_model")
+    assert v3.get_view("modelId").get()?.as_str() == .Some("claude-sonnet")
+
+    let bash = encode_command(.Bash { id: "r4", command: "ls", exclude_from_context: true })
+    let v4 = std.json.Value.parse(bash[0u64..(bash.len() - 1u64)])?
+    assert v4.get_view("excludeFromContext").get()?.as_bool() == .Some(true)
+
+    let uir = encode_command(.ExtUiConfirm { id: "u-1", confirmed: true })
+    let v5 = std.json.Value.parse(uir[0u64..(uir.len() - 1u64)])?
+    assert v5.get_view("type").get()?.as_str() == .Some("extension_ui_response")
+    assert v5.get_view("confirmed").get()?.as_bool() == .Some(true)
+}
+
+test "decode_inbound handles responses, streaming deltas, tool events, retries, and extra fields" {
+    let resp = decode_inbound("{\"id\":\"q1\",\"type\":\"response\",\"command\":\"get_state\",\"success\":true,\"extra\":123,\"data\":{\"thinkingLevel\":\"high\",\"isStreaming\":false,\"isCompacting\":false,\"steeringMode\":\"one-at-a-time\",\"followUpMode\":\"all\",\"sessionId\":\"s1\",\"autoCompactionEnabled\":true,\"messageCount\":2,\"pendingMessageCount\":1}}")
+    match resp {
+        .Response { id, command, success, data_json, .. } => {
+            assert id == "q1" && command == "get_state" && success
+            let st = decode_session_state(data_json).value()?
+            assert st.thinking_level == "high"
+            assert st.session_id == "s1"
+            assert st.follow_up_mode == "all"
+            assert st.message_count == 2u64
+            assert st.pending_message_count == 1u64
+            assert st.model is .None
+        }
+        _ => assert false
+    }
+
+    let td = decode_inbound("{\"type\":\"message_update\",\"usage\":{\"totalTokens\":5},\"assistantMessageEvent\":{\"type\":\"text_delta\",\"contentIndex\":2,\"delta\":\"Hello\",\"unknownField\":true}}")
+    match td {
+        .TextDelta { content_index, delta } => assert content_index == 2u64 && delta == "Hello"
+        _ => assert false
+    }
+
+    let th = decode_inbound("{\"type\":\"message_update\",\"assistantMessageEvent\":{\"type\":\"thinking_delta\",\"contentIndex\":0,\"delta\":\"hmm\"}}")
+    match th {
+        .ThinkingDelta { content_index, delta } => assert content_index == 0u64 && delta == "hmm"
+        _ => assert false
+    }
+
+    let tc = decode_inbound("{\"type\":\"message_update\",\"assistantMessageEvent\":{\"type\":\"toolcall_start\",\"contentIndex\":1,\"id\":\"c1\",\"toolName\":\"edit\"}}")
+    match tc {
+        .ToolCallStart { content_index, call_id, tool_name } => {
+            assert content_index == 1u64 && call_id == "c1" && tool_name == "edit"
+        }
+        _ => assert false
+    }
+
+    let tce = decode_inbound("{\"type\":\"message_update\",\"assistantMessageEvent\":{\"type\":\"toolcall_end\",\"contentIndex\":1,\"toolCall\":{\"id\":\"c1\",\"name\":\"edit\",\"arguments\":{\"path\":\"a.txt\"}}}}")
+    match tce {
+        .ToolCallEnd { content_index, call_id, tool_name, args_json } => {
+            assert content_index == 1u64 && call_id == "c1" && tool_name == "edit" && args_json.contains("a.txt")
+        }
+        _ => assert false
+    }
+
+    let tee = decode_inbound("{\"type\":\"tool_execution_end\",\"toolCallId\":\"c1\",\"toolName\":\"bash\",\"result\":{\"ok\":true},\"isError\":true,\"durationMs\":42}")
+    match tee {
+        .ToolExecEnd { tool_call_id, tool_name, is_error, duration_ms, .. } => {
+            assert tool_call_id == "c1" && tool_name == "bash" && is_error && duration_ms == .Some(42u64)
+        }
+        _ => assert false
+    }
+
+    let ae = decode_inbound("{\"type\":\"agent_end\",\"willRetry\":true,\"messages\":[]}")
+    assert ae is .AgentEnd { will_retry: true }
+
+    let settled = decode_inbound("{\"type\":\"agent_settled\",\"aborted\":true}")
+    assert settled is .AgentSettled { aborted: true }
+
+    let qu = decode_inbound("{\"type\":\"queue_update\",\"steering\":[\"a\"],\"followUp\":[\"b\",\"c\"]}")
+    match qu {
+        .QueueUpdate { steering, follow_up } => {
+            assert steering.len() == 1u64 && steering[0u64] == "a"
+            assert follow_up.len() == 2u64 && follow_up[1u64] == "c"
+        }
+        _ => assert false
+    }
+
+    let cs = decode_inbound("{\"type\":\"compaction_start\",\"reason\":\"overflow\"}")
+    match cs {
+        .CompactionStart { reason } => assert reason == "overflow"
+        _ => assert false
+    }
+
+    let ce = decode_inbound("{\"type\":\"compaction_end\",\"reason\":\"manual\",\"aborted\":false,\"willRetry\":true,\"result\":{\"summary\":\"short\"}}")
+    match ce {
+        .CompactionEnd { reason, aborted, will_retry, summary, .. } => {
+            assert reason == "manual" && !aborted && will_retry && summary == "short"
+        }
+        _ => assert false
+    }
+
+    let ars = decode_inbound("{\"type\":\"auto_retry_start\",\"attempt\":1,\"maxAttempts\":3,\"delayMs\":2000,\"errorMessage\":\"529\"}")
+    match ars {
+        .AutoRetryStart { attempt, max_attempts, delay_ms, error_message } => {
+            assert attempt == 1u64 && max_attempts == 3u64 && delay_ms == 2000u64 && error_message == "529"
+        }
+        _ => assert false
+    }
+
+    let beu = decode_inbound("{\"type\":\"bash_execution_update\",\"id\":\"b1\",\"delta\":\"out\\n\"}")
+    match beu {
+        .BashExecUpdate { id, delta } => assert id == "b1" && delta == "out\n"
+        _ => assert false
+    }
+
+    let ee = decode_inbound("{\"type\":\"extension_error\",\"extensionPath\":\"/x.ts\",\"event\":\"turn\",\"error\":\"boom\"}")
+    match ee {
+        .ExtensionError { extension_path, event, error } => {
+            assert extension_path == "/x.ts" && event == "turn" && error == "boom"
+        }
+        _ => assert false
+    }
+
+    assert decode_inbound("{bad json") is .ProtocolError { .. }
+    assert decode_inbound("{\"type\":\"future_event\"}") is .UnknownEvent { .. }
+}
+
+test "decode_inbound handles all extension_ui_request methods" {
+    match decode_inbound("{\"type\":\"extension_ui_request\",\"id\":\"u1\",\"method\":\"select\",\"title\":\"Pick\",\"options\":[\"A\",\"B\"],\"timeout\":5000}") {
+        .ExtUiRequest { req } => match req {
+            .Select { id, title, options, timeout_ms } => {
+                assert id == "u1" && title == "Pick" && options.len() == 2u64 && timeout_ms == .Some(5000u64)
+            }
+            _ => assert false
+        }
+        _ => assert false
+    }
+    match decode_inbound("{\"type\":\"extension_ui_request\",\"id\":\"u2\",\"method\":\"confirm\",\"title\":\"Sure?\",\"message\":\"Yes?\"}") {
+        .ExtUiRequest { req } => match req {
+            .Confirm { id, title, message, timeout_ms } => {
+                assert id == "u2" && title == "Sure?" && message == "Yes?" && timeout_ms is .None
+            }
+            _ => assert false
+        }
+        _ => assert false
+    }
+    match decode_inbound("{\"type\":\"extension_ui_request\",\"id\":\"u3\",\"method\":\"input\",\"title\":\"Name\",\"placeholder\":\"you\"}") {
+        .ExtUiRequest { req } => match req {
+            .Input { id, placeholder, .. } => assert id == "u3" && placeholder == "you"
+            _ => assert false
+        }
+        _ => assert false
+    }
+    match decode_inbound("{\"type\":\"extension_ui_request\",\"id\":\"u4\",\"method\":\"editor\",\"title\":\"Edit\",\"prefill\":\"hello\"}") {
+        .ExtUiRequest { req } => match req {
+            .Editor { id, prefill, .. } => assert id == "u4" && prefill == "hello"
+            _ => assert false
+        }
+        _ => assert false
+    }
+    match decode_inbound("{\"type\":\"extension_ui_request\",\"id\":\"u5\",\"method\":\"notify\",\"message\":\"hi\",\"notifyType\":\"warning\"}") {
+        .ExtUiRequest { req } => match req {
+            .Notify { id, message, notify_type } => assert id == "u5" && message == "hi" && notify_type == "warning"
+            _ => assert false
+        }
+        _ => assert false
+    }
+    match decode_inbound("{\"type\":\"extension_ui_request\",\"id\":\"u6\",\"method\":\"setStatus\",\"statusKey\":\"k\",\"statusText\":\"ok\"}") {
+        .ExtUiRequest { req } => match req {
+            .SetStatus { status_key, status_text, .. } => assert status_key == "k" && status_text == .Some("ok")
+            _ => assert false
+        }
+        _ => assert false
+    }
+    match decode_inbound("{\"type\":\"extension_ui_request\",\"id\":\"u7\",\"method\":\"setWidget\",\"widgetKey\":\"w\",\"widgetLines\":[\"l1\",\"l2\"],\"widgetPlacement\":\"belowEditor\"}") {
+        .ExtUiRequest { req } => match req {
+            .SetWidget { widget_key, widget_lines, widget_placement, .. } => {
+                assert widget_key == "w" && widget_placement == "belowEditor"
+                assert widget_lines is .Some(ls) && ls.len() == 2u64
+            }
+            _ => assert false
+        }
+        _ => assert false
+    }
+    match decode_inbound("{\"type\":\"extension_ui_request\",\"id\":\"u8\",\"method\":\"setTitle\",\"title\":\"Pi\"}") {
+        .ExtUiRequest { req } => match req {
+            .SetTitle { title, .. } => assert title == "Pi"
+            _ => assert false
+        }
+        _ => assert false
+    }
+    match decode_inbound("{\"type\":\"extension_ui_request\",\"id\":\"u9\",\"method\":\"set_editor_text\",\"text\":\"draft\"}") {
+        .ExtUiRequest { req } => match req {
+            .SetEditorText { text, .. } => assert text == "draft"
+            _ => assert false
+        }
+        _ => assert false
+    }
+}
+
+test "response data decoders parse models, thinking levels, stats, messages, clear_queue" {
+    let models = decode_available_models("{\"models\":[{\"id\":\"m1\",\"name\":\"Model 1\",\"provider\":\"p1\",\"api\":\"openai\",\"reasoning\":true,\"contextWindow\":128000,\"maxTokens\":4096}]}").value()?
+    assert models.len() == 1u64
+    assert models[0u64].id == "m1" && models[0u64].reasoning && models[0u64].context_window == 128000u64
+
+    let levels = decode_available_thinking_levels("{\"levels\":[\"off\",\"low\",\"high\"]}").value()?
+    assert levels.len() == 3u64 && levels[2u64] == "high"
+
+    let stats = decode_session_stats("{\"sessionId\":\"s1\",\"userMessages\":2,\"assistantMessages\":2,\"toolCalls\":3,\"toolResults\":3,\"totalMessages\":7,\"tokens\":{\"input\":100,\"output\":20,\"cacheRead\":5,\"cacheWrite\":1,\"total\":126},\"cost\":0.25,\"contextUsage\":{\"tokens\":90,\"contextWindow\":1000,\"percent\":9}}").value()?
+    assert stats.total_tokens == 126u64 && stats.has_context_usage && stats.context_window == 1000u64
+    assert stats.context_tokens == .Some(90u64)
+
+    let msgs = decode_messages("{\"messages\":[{\"role\":\"user\",\"content\":\"hi\"},{\"role\":\"assistant\",\"content\":[{\"type\":\"thinking\",\"thinking\":\"plan\"},{\"type\":\"text\",\"text\":\"done\"},{\"type\":\"toolCall\",\"id\":\"t1\",\"name\":\"read\",\"arguments\":{\"path\":\"x\"}}]}]}").value()?
+    assert msgs.len() == 2u64
+    assert msgs[0u64].role == "user" && msgs[0u64].text == "hi"
+    assert msgs[1u64].thinking == "plan" && msgs[1u64].text == "done" && msgs[1u64].tool_calls.len() == 1u64
+
+    let cq = decode_clear_queue("{\"steering\":[\"s1\"],\"followUp\":[\"f1\",\"f2\"]}").value()?
+    assert cq.steering.len() == 1u64 && cq.follow_up.len() == 2u64
+
+    assert response_was_cancelled("{\"cancelled\":true}")
+    assert !response_was_cancelled("{\"cancelled\":false}")
+    assert !response_was_cancelled("{}")
+
+    let real_msgs = decode_messages("{\"messages\":[{\"role\":\"system\",\"content\":\"\"},{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"check\"}]},{\"role\":\"assistant\",\"content\":[{\"type\":\"toolCall\",\"id\":\"c1\",\"name\":\"bash\",\"arguments\":{\"command\":\"ls\"}}]},{\"role\":\"toolResult\",\"toolCallId\":\"c1\",\"toolName\":\"bash\",\"content\":[{\"type\":\"text\",\"text\":\"ok\"}],\"isError\":false,\"durationMs\":12}]}").value()?
+    assert real_msgs.len() == 4u64
+    assert real_msgs[1u64].role == "user" && real_msgs[1u64].text == "check"
+    assert real_msgs[3u64].role == "toolResult" && real_msgs[3u64].tool_call_id == "c1" && real_msgs[3u64].text == "ok" && real_msgs[3u64].duration_ms == .Some(12u64)
+}

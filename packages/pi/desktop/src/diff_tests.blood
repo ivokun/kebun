@@ -1,0 +1,56 @@
+namespace pi_desktop
+
+test "parse_unified_diff splits multiple files and classifies line kinds" {
+    let raw = "diff --git a/foo.nix b/foo.nix\nindex 111..222 100644\n--- a/foo.nix\n+++ b/foo.nix\n@@ -1,2 +1,2 @@\n-old\n+new\n ctx\ndiff --git a/bar.blood b/bar.blood\n--- a/bar.blood\n+++ b/bar.blood\n@@ -1 +1,2 @@\n line1\n+line2\n"
+    let diffs = parse_unified_diff(raw)
+    assert diffs.len() == 2u64
+    assert diffs[0u64].path == "foo.nix"
+    assert diffs[0u64].summary == "+1 -1"
+    assert diffs[1u64].path == "bar.blood"
+    assert diffs[1u64].summary == "+1 -0"
+
+    let saw_hunk = false
+    let saw_del = false
+    let saw_add = false
+    let saw_ctx = false
+    let i: u64 = 0u64
+    while i < diffs[0u64].lines.len() {
+        match diffs[0u64].lines[i].kind {
+            .Hunk => saw_hunk = true
+            .Del => saw_del = true
+            .Add => saw_add = true
+            .Context => saw_ctx = true
+            _ => {}
+        }
+        i += 1u64
+    }
+    assert saw_hunk && saw_del && saw_add && saw_ctx
+}
+
+test "extract_tool_diff handles edit result diff, edit oldText/newText, and write content" {
+    let d1 = extract_tool_diff(
+        "edit",
+        "{\"path\":\"src/a.blood\"}",
+        "{\"details\":{\"diff\":\"--- a/src/a.blood\\n+++ b/src/a.blood\\n@@ -1 +1 @@\\n-x\\n+y\\n\"}}",
+    ).get()?
+    assert d1.path == "src/a.blood"
+    assert d1.summary == "+1 -1"
+
+    let d2 = extract_tool_diff(
+        "edit",
+        "{\"path\":\"b.nix\",\"oldText\":\"a\\nb\",\"newText\":\"a\\nc\\nd\"}",
+        "",
+    ).get()?
+    assert d2.path == "b.nix"
+    assert d2.summary == "+3 -2"
+
+    let d3 = extract_tool_diff(
+        "write",
+        "{\"path\":\"c.md\",\"content\":\"hello\\nworld\"}",
+        "",
+    ).get()?
+    assert d3.path == "c.md"
+    assert d3.summary == "+2 -0"
+
+    assert extract_tool_diff("read", "{\"path\":\"x\"}", "") is .None
+}

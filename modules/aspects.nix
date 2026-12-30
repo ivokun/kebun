@@ -214,6 +214,7 @@ in {
             });
           })
           (import ../lib/opencode-overlay.nix)
+          (import ../lib/pi-overlay.nix)
         ];
       };
     };

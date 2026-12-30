@@ -1,0 +1,368 @@
+namespace pi_desktop
+
+test "idle vs streaming SubmitPrompt chooses correct streamingBehavior" {
+    let s = AppState.new("/repo", [])
+    let _ = reduce(mut s, .SetComposer("hello world"))
+    let idle_cmds = reduce(mut s, .SubmitPrompt)
+    assert idle_cmds.len() == 1u64
+    assert s.composer_text == ""
+    assert s.messages.len() == 1u64
+    match idle_cmds[0u64] {
+        .Prompt { message, streaming_behavior, .. } => {
+            assert message == "hello world"
+            assert streaming_behavior is .None
+        }
+        _ => assert false
+    }
+
+    let _ = apply_rpc_inbound(mut s, .AgentStart)
+    assert s.session.is_streaming
+    let _ = reduce(mut s, .SetComposer("change course"))
+    let steer_cmds = reduce(mut s, .SubmitPrompt)
+    assert steer_cmds.len() == 1u64
+    match steer_cmds[0u64] {
+        .Prompt { message, streaming_behavior, .. } => {
+            assert message == "change course"
+            assert streaming_behavior == .Some(.Steer)
+        }
+        _ => assert false
+    }
+
+    let _ = reduce(mut s, .ToggleStreamingBehavior)
+    let _ = reduce(mut s, .SetComposer("afterwards"))
+    let fu_cmds = reduce(mut s, .SubmitPrompt)
+    match fu_cmds[0u64] {
+        .Prompt { streaming_behavior, .. } => assert streaming_behavior == .Some(.FollowUp)
+        _ => assert false
+    }
+}
+
+test "streaming delta -> end -> tool -> will_retry -> agent_settled reconstruction" {
+    let s = AppState.new("/repo", [])
+    let _ = apply_rpc_inbound(mut s, .AgentStart)
+    let _ = apply_rpc_inbound(mut s, .MessageStart { role: "assistant", message_json: "{}" })
+    let _ = apply_rpc_inbound(mut s, .ThinkingDelta { content_index: 0u64, delta: "plan " })
+    let _ = apply_rpc_inbound(mut s, .ThinkingEnd { content_index: 0u64, content: "plan done" })
+    let _ = apply_rpc_inbound(mut s, .TextDelta { content_index: 1u64, delta: "hel" })
+    let _ = apply_rpc_inbound(mut s, .TextDelta { content_index: 1u64, delta: "lo" })
+    let _ = apply_rpc_inbound(mut s, .TextEnd { content_index: 1u64, content: "hello!" })
+    let _ = apply_rpc_inbound(mut s, .ToolCallStart { content_index: 2u64, call_id: "tc1", tool_name: "edit" })
+    let _ = apply_rpc_inbound(mut s, .ToolCallEnd { content_index: 2u64, call_id: "tc1", tool_name: "edit", args_json: "{\"path\":\"a.nix\",\"oldText\":\"x\",\"newText\":\"y\"}" })
+    let _ = apply_rpc_inbound(mut s, .ToolExecEnd { tool_call_id: "tc1", tool_name: "edit", result_json: "", is_error: false, duration_ms: .Some(17u64) })
+
+    assert s.session_diffs.len() == 1u64
+    assert s.session_diffs[0u64].path == "a.nix"
+
+    let _ = apply_rpc_inbound(mut s, .AgentEnd { will_retry: true })
+    assert s.session.is_streaming
+    assert s.retry_banner != ""
+
+    let settled_cmds = apply_rpc_inbound(mut s, .AgentSettled { aborted: false })
+    assert !s.session.is_streaming
+    assert s.retry_banner == ""
+    assert settled_cmds.len() == 1u64
+    assert settled_cmds[0u64] is .GetSessionStats { .. }
+}
+
+test "AbortRun emits ClearQueue then Abort and restores cleared text to composer" {
+    let s = AppState.new("/repo", [])
+    let _ = apply_rpc_inbound(mut s, .AgentStart)
+    let _ = reduce(mut s, .SetComposer("draft"))
+    let cmds = reduce(mut s, .AbortRun)
+    assert cmds.len() == 2u64
+    assert cmds[0u64] is .ClearQueue { .. }
+    assert cmds[1u64] is .Abort { .. }
+
+    let _ = apply_rpc_inbound(mut s, .Response {
+        id: "ui-1"
+        command: "clear_queue"
+        success: true
+        error: ""
+        data_json: "{\"steering\":[\"steer me\"],\"followUp\":[\"follow me\"]}"
+    })
+    assert s.composer_text == "steer me\nfollow me\ndraft"
+}
+
+test "Extension UI dialogs queue and emit matching confirm/value/cancel responses" {
+    let s = AppState.new("/repo", [])
+    let _ = apply_rpc_inbound(mut s, .ExtUiRequest {
+        req: .Confirm { id: "d1", title: "Run?", message: "Careful", timeout_ms: .None }
+    })
+    let _ = apply_rpc_inbound(mut s, .ExtUiRequest {
+        req: .Select { id: "d2", title: "Pick", options: ["A", "B"], timeout_ms: .None }
+    })
+    let _ = apply_rpc_inbound(mut s, .ExtUiRequest {
+        req: .Input { id: "d3", title: "Name", placeholder: "you", timeout_ms: .None }
+    })
+    let _ = apply_rpc_inbound(mut s, .ExtUiRequest {
+        req: .Editor { id: "d4", title: "Edit", prefill: "init", timeout_ms: .None }
+    })
+    assert s.pending_dialogs.len() == 4u64
+
+    let c1 = reduce(mut s, .ExtConfirm(true))
+    assert c1.len() == 1u64
+    match c1[0u64] {
+        .ExtUiConfirm { id, confirmed } => assert id == "d1" && confirmed
+        _ => assert false
+    }
+
+    let c2 = reduce(mut s, .ExtSelect("B"))
+    match c2[0u64] {
+        .ExtUiValue { id, value } => assert id == "d2" && value == "B"
+        _ => assert false
+    }
+
+    let _ = reduce(mut s, .ExtSetDraft("ivokun"))
+    let c3 = reduce(mut s, .ExtSubmitDraft)
+    match c3[0u64] {
+        .ExtUiValue { id, value } => assert id == "d3" && value == "ivokun"
+        _ => assert false
+    }
+    assert s.dialog_draft == "init"
+
+    let c4 = reduce(mut s, .ExtCancel)
+    match c4[0u64] {
+        .ExtUiCancel { id } => assert id == "d4"
+        _ => assert false
+    }
+    assert s.pending_dialogs.len() == 0u64
+}
+
+test "Extension UI fire-and-forget updates toasts, statuses, widgets, title, and composer" {
+    let s = AppState.new("/repo", [])
+    let _ = apply_rpc_inbound(mut s, .ExtUiRequest {
+        req: .Notify { id: "n1", message: "Heads up", notify_type: "warning" }
+    })
+    assert s.toasts.len() == 1u64 && s.toasts[0u64].message == "Heads up"
+    let tid = s.toasts[0u64].id
+    let _ = reduce(mut s, .DismissToast(tid))
+    assert s.toasts.len() == 0u64
+
+    let _ = apply_rpc_inbound(mut s, .ExtUiRequest {
+        req: .SetStatus { id: "s1", status_key: "ext", status_text: .Some("ready") }
+    })
+    assert s.ext_statuses.len() == 1u64 && s.ext_statuses[0u64].text == "ready"
+    let _ = apply_rpc_inbound(mut s, .ExtUiRequest {
+        req: .SetStatus { id: "s2", status_key: "ext", status_text: .None }
+    })
+    assert s.ext_statuses.len() == 0u64
+
+    let _ = apply_rpc_inbound(mut s, .ExtUiRequest {
+        req: .SetWidget { id: "w1", widget_key: "wk", widget_lines: .Some(["L1", "L2"]), widget_placement: "aboveEditor" }
+    })
+    assert s.ext_widgets.len() == 1u64
+    let _ = apply_rpc_inbound(mut s, .ExtUiRequest {
+        req: .SetWidget { id: "w2", widget_key: "wk", widget_lines: .None, widget_placement: "aboveEditor" }
+    })
+    assert s.ext_widgets.len() == 0u64
+
+    let _ = apply_rpc_inbound(mut s, .ExtUiRequest {
+        req: .SetTitle { id: "t1", title: "Pi - kebun" }
+    })
+    assert s.window_title == "Pi - kebun"
+
+    let _ = apply_rpc_inbound(mut s, .ExtUiRequest {
+        req: .SetEditorText { id: "e1", text: "prefilled" }
+    })
+    assert s.composer_text == "prefilled"
+}
+
+test "Model picker, thinking picker, session stats, and compact" {
+    let s = AppState.new("/repo", [])
+    s.available_models = [
+        ModelInfo { id: "claude-sonnet", name: "Sonnet", provider: "anthropic", api: "messages", reasoning: true, context_window: 200000u64, max_tokens: 8192u64 },
+        ModelInfo { id: "gpt-5", name: "GPT-5", provider: "openai", api: "responses", reasoning: true, context_window: 128000u64, max_tokens: 8192u64 },
+    ]
+    assert model_matches_filter(s.available_models[0u64], "sonnet")
+    assert !model_matches_filter(s.available_models[1u64], "sonnet")
+
+    let _ = reduce(mut s, .OpenModelPicker)
+    assert s.model_picker_open
+    let mcmds = reduce(mut s, .SelectModel("anthropic", "claude-sonnet"))
+    assert !s.model_picker_open
+    assert mcmds.len() == 2u64
+    assert mcmds[0u64] is .SetModel { .. }
+    assert mcmds[1u64] is .GetAvailableThinkingLevels { .. }
+
+    let _ = reduce(mut s, .OpenThinkingPicker)
+    assert s.thinking_picker_open
+    let tcmds = reduce(mut s, .SelectThinking("high"))
+    assert !s.thinking_picker_open
+    assert s.session.thinking_level == "high"
+    assert tcmds.len() == 1u64 && tcmds[0u64] is .SetThinkingLevel { .. }
+
+    let ccmds = reduce(mut s, .RequestCompact)
+    assert ccmds.len() == 1u64 && ccmds[0u64] is .Compact { .. }
+
+    let _ = apply_rpc_inbound(mut s, .Response {
+        id: "st1"
+        command: "get_session_stats"
+        success: true
+        error: ""
+        data_json: "{\"sessionId\":\"s1\",\"userMessages\":1,\"assistantMessages\":1,\"toolCalls\":0,\"toolResults\":0,\"totalMessages\":2,\"tokens\":{\"input\":50,\"output\":25,\"cacheRead\":0,\"cacheWrite\":0,\"total\":75},\"cost\":0.12,\"contextUsage\":{\"tokens\":75,\"contextWindow\":1000,\"percent\":8}}"
+    })
+    assert s.stats is .Some(st) && st.total_tokens == 75u64
+}
+
+test "format_stats renders exact dollar sign and compact token counts" {
+    let s = AppState.new("/repo", [])
+    assert format_stats(s) == "0 tokens · $0.00"
+
+    s.stats = .Some(SessionStats {
+        session_file: ""
+        session_id: "s1"
+        user_messages: 2u64
+        assistant_messages: 2u64
+        tool_calls: 0u64
+        tool_results: 0u64
+        total_messages: 4u64
+        input_tokens: 10000u64
+        output_tokens: 2345u64
+        cache_read_tokens: 0u64
+        cache_write_tokens: 0u64
+        total_tokens: 12345u64
+        cost: 0.45
+        has_context_usage: true
+        context_tokens: .Some(12345u64)
+        context_window: 40000u64
+        context_percent: .Some(30.0)
+    })
+    assert format_stats(s) == "12.3k tokens · $0.45 · 30%"
+    assert format_tokens_compact(192000u64) == "192k"
+    assert format_tokens_compact(1200u64) == "1.2k"
+}
+
+test "switch_session clears on non-cancelled, refreshes sessions, and attaches toolResult history" {
+    let s = AppState.new("/repo", [])
+    s.messages.push(.User { text: "old" })
+
+    // Cancelled switch preserves messages and emits nothing.
+    let cancel_cmds = apply_rpc_inbound(mut s, .Response {
+        id: "sw1"
+        command: "switch_session"
+        success: true
+        error: ""
+        data_json: "{\"cancelled\":true}"
+    })
+    assert cancel_cmds.len() == 0u64
+    assert s.messages.len() == 1u64
+
+    // Successful switch clears local messages, requests refresh, and fetches state/messages/stats.
+    let ok_cmds = apply_rpc_inbound(mut s, .Response {
+        id: "sw2"
+        command: "switch_session"
+        success: true
+        error: ""
+        data_json: "{\"cancelled\":false}"
+    })
+    assert s.messages.len() == 0u64
+    assert s.needs_session_refresh
+    assert ok_cmds.len() == 3u64
+    assert ok_cmds[0u64] is .GetState { .. }
+    assert ok_cmds[1u64] is .GetMessages { .. }
+    assert ok_cmds[2u64] is .GetSessionStats { .. }
+
+    // get_messages skips empty system messages and attaches toolResult onto matching card.
+    let _ = apply_rpc_inbound(mut s, .Response {
+        id: "gm1"
+        command: "get_messages"
+        success: true
+        error: ""
+        data_json: "{\"messages\":[{\"role\":\"system\",\"content\":\"\"},{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"hi\"}]},{\"role\":\"assistant\",\"content\":[{\"type\":\"toolCall\",\"id\":\"tc1\",\"name\":\"read\",\"arguments\":{\"path\":\"a\"}}]},{\"role\":\"toolResult\",\"toolCallId\":\"tc1\",\"toolName\":\"read\",\"content\":[{\"type\":\"text\",\"text\":\"file body\"}],\"isError\":false,\"durationMs\":7}]}"
+    })
+    assert s.messages.len() == 2u64
+    match s.messages[1u64] {
+        .Assistant { data } => {
+            assert data.tool_calls.len() == 1u64
+            assert data.tool_calls[0u64].result_json == "file body"
+            assert data.tool_calls[0u64].duration_ms == .Some(7u64)
+        }
+        _ => assert false
+    }
+
+    s.needs_session_refresh = false
+    let _ = apply_rpc_inbound(mut s, .SessionInfoChanged { name: .Some("Renamed") })
+    assert s.needs_session_refresh
+    assert s.session.session_name == "Renamed"
+
+    s.needs_session_refresh = false
+    let _ = apply_rpc_inbound(mut s, .AgentSettled { aborted: false })
+    assert s.needs_session_refresh
+
+    let _ = reduce(mut s, .RestartPi)
+    assert s.needs_restart_pi
+    assert s.conn_status == .Connecting
+}
+
+test "active_session_title never shows raw UUID and ToggleSidebar toggles sidebar_open" {
+    let s = AppState.new("/home/ivokun/Documents/dev/kebun", [
+        SessionEntry {
+            id: "uuid-123"
+            path: "/s/1.jsonl"
+            cwd: "/home/ivokun/Documents/dev/other"
+            project: "other"
+            title: "Refactor theme"
+            timestamp: "2026-12-30T01:00:00Z"
+            display_time: "Dec 30 01:00"
+        },
+    ])
+    // Even with session_id set and no matching entry/name/messages, never shows "Session <uuid>".
+    s.session.session_id = "unmatched-uuid-999"
+    assert active_session_title(s) == "New session"
+    assert active_project_name(s) == "kebun"
+
+    // Falls back to first user message if present.
+    s.messages.push(.User { text: "Help with   sidebar\nlayout" })
+    assert active_session_title(s) == "Help with sidebar layout"
+
+    // Matches discovered session metadata (both title and project).
+    s.session.session_id = "uuid-123"
+    assert active_session_title(s) == "Refactor theme"
+    assert active_project_name(s) == "other"
+
+    // Explicit session_name wins.
+    s.session.session_name = "Custom Name"
+    assert active_session_title(s) == "Custom Name"
+
+    assert s.sidebar_open
+    let _ = reduce(mut s, .ToggleSidebar)
+    assert !s.sidebar_open
+    let _ = reduce(mut s, .ToggleSidebar)
+    assert s.sidebar_open
+}
+
+test "format_tool_summary and format_tool_result_preview produce readable output" {
+    let read_tc = ToolCallCard {
+        id: "t1"
+        name: "read"
+        args_json: "{\"path\":\"/home/ivokun/kebun/packages/pi/pi.nix\"}"
+    }
+    assert format_tool_summary(read_tc, "/home/ivokun/kebun") == "Read packages/pi/pi.nix"
+
+    let edit_tc = ToolCallCard {
+        id: "t2"
+        name: "edit"
+        args_json: "{\"path\":\"state.blood\"}"
+    }
+    assert format_tool_summary(edit_tc, "/home/ivokun/kebun") == "Edited state.blood"
+
+    let bash_tc = ToolCallCard {
+        id: "t3"
+        name: "bash"
+        args_json: "{\"command\":\"git status\\n--short\"}"
+    }
+    assert format_tool_summary(bash_tc, "/home/ivokun/kebun") == "Ran git status --short"
+
+    let env = "{\"content\":[{\"type\":\"text\",\"text\":\"line 1\"},{\"type\":\"text\",\"text\":\"line 2\"}]}"
+    assert format_tool_result_preview(env) == "line 1\nline 2"
+    assert format_tool_result_preview("plain text") == "plain text"
+}
+
+test "SetStreamingBehavior sets Steer and FollowUp directly" {
+    let s = AppState.new("/repo", [])
+    assert s.streaming_behavior == .Steer
+    let _ = reduce(mut s, .SetStreamingBehavior(.FollowUp))
+    assert s.streaming_behavior == .FollowUp
+    let _ = reduce(mut s, .SetStreamingBehavior(.Steer))
+    assert s.streaming_behavior == .Steer
+}

@@ -1,0 +1,552 @@
+namespace pi_desktop
+
+priv fn modal_backdrop_color(theme: ThemeMode, p: Palette) -> ui.Color {
+    match theme {
+        .Dawn => ui.Color.with_alpha(p.text, 0.25)
+        .Dark => ui.Color.with_alpha(p.base, 0.65)
+    }
+}
+
+priv fn diff_file_summary(f: FileDiff) -> str {
+    let adds: u64 = 0u64
+    let dels: u64 = 0u64
+    let i: u64 = 0u64
+    while i < f.lines.len() {
+        match f.lines[i].kind {
+            .Add => adds += 1u64
+            .Del => dels += 1u64
+            _ => {}
+        }
+        i += 1u64
+    }
+    if adds > 0u64 || dels > 0u64 {
+        "+${adds} -${dels}"
+    } else {
+        f.summary.clone()
+    }
+}
+
+priv fn diff_file_seen(paths: Vec<str>, path: str) -> bool {
+    let i: u64 = 0u64
+    while i < paths.len() {
+        if paths[i] == path { return true }
+        i += 1u64
+    }
+    false
+}
+
+priv fn draw_diff_file(key: str, f: FileDiff, p: Palette, mut v: ui.View<Msg>) {
+    let card_st = v.style(ui.Style {
+        bg: .Some(p.base)
+        border: .Some(p.divider)
+        border_w: 1.0
+        radius: 8.0
+        pad: ui.Insets { top: 8.0, bottom: 8.0 }
+    })
+    let hdr_row_st = v.style(ui.Style {
+        pad: ui.Insets.xy(12.0, 4.0)
+    })
+    let title_st = v.style(ui.Style {
+        color: .Some(p.text)
+        font: ui.Font { size_pt: 12.0, face: ui.FACE_MEDIUM }
+    })
+    let sum_st = v.style(ui.Style {
+        color: .Some(p.muted_text)
+        font: ui.Font { size_pt: 11.0, face: ui.FACE_MONO }
+    })
+    let hdr_st = v.style(ui.Style {
+        color: .Some(p.foam)
+        font: ui.Font { size_pt: 11.5, face: ui.FACE_MEDIUM, line_height: 16.5 }
+        pad: ui.Insets.xy(12.0, 1.0)
+    })
+    let hunk_st = v.style(ui.Style {
+        bg: .Some(p.code_bg)
+        color: .Some(p.iris)
+        font: ui.Font { size_pt: 11.5, face: ui.FACE_MONO, line_height: 16.5 }
+        pad: ui.Insets.xy(12.0, 2.0)
+    })
+    let add_st = v.style(ui.Style {
+        bg: .Some(p.diff_add_bg)
+        color: .Some(p.pine)
+        font: ui.Font { size_pt: 11.5, face: ui.FACE_MONO, line_height: 16.5 }
+        pad: ui.Insets.xy(12.0, 1.0)
+    })
+    let del_st = v.style(ui.Style {
+        bg: .Some(p.diff_del_bg)
+        color: .Some(p.love)
+        font: ui.Font { size_pt: 11.5, face: ui.FACE_MONO, line_height: 16.5 }
+        pad: ui.Insets.xy(12.0, 1.0)
+    })
+    let ctx_st = v.style(ui.Style {
+        color: .Some(p.text)
+        font: ui.Font { size_pt: 11.5, face: ui.FACE_MONO, line_height: 16.5 }
+        pad: ui.Insets.xy(12.0, 1.0)
+    })
+    let div_st = v.style(ui.Style { bg: .Some(p.divider) })
+
+    v.col(key, ui.Box { w: .Fill, gap: 2.0, style: card_st }) { mut v =>
+        v.row("hdr", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, style: hdr_row_st }) { mut v =>
+            v.text("path", f.path, title_st)
+            v.text("sum", diff_file_summary(f), sum_st)
+        }
+        v.rect("div", ui.Box { w: .Fill, h: .Fixed(1.0), style: div_st })
+        let li: u64 = 0u64
+        while li < f.lines.len() && li < 200u64 {
+            let line = f.lines[li]
+            let lst = match line.kind {
+                .Header => hdr_st
+                .Hunk => hunk_st
+                .Add => add_st
+                .Del => del_st
+                .Context => ctx_st
+            }
+            v.col("lr-${li}", ui.Box { w: .Fill, style: lst }) { mut v =>
+                v.text("l", line.text, lst)
+            }
+            li += 1u64
+        }
+    }
+}
+
+/// Right-anchored slide-over Diff Review drawer displaying session tool diffs and workspace `git diff`.
+pub fn draw_diff_drawer(s: AppState, p: Palette, mut v: ui.View<Msg>) {
+    let backdrop = v.style(ui.Style {
+        bg: .Some(modal_backdrop_color(s.theme, p))
+        overlay: true
+        blocks_input: true
+    })
+    let hairline_st = v.style(ui.Style { bg: .Some(p.divider) })
+    let panel = v.style(ui.Style {
+        bg: .Some(p.card_bg)
+        shadow_blur: 24.0
+        shadow_alpha: 0.16
+        pad: ui.Insets.all(18.0)
+    })
+    let title_st = v.style(ui.Style {
+        color: .Some(p.text)
+        font: ui.Font { size_pt: 15.0, face: ui.FACE_SEMIBOLD }
+    })
+    let section_st = v.style(ui.Style {
+        color: .Some(p.subtle)
+        font: ui.Font { size_pt: 11.5, face: ui.FACE_MEDIUM }
+    })
+    let muted_st = v.style(ui.Style {
+        color: .Some(p.muted_text)
+        font: ui.Font { size_pt: 11.5, face: ui.FACE_REGULAR }
+    })
+    let ghost_btn = v.style(ui.Style {
+        hover_bg: .Some(p.hover)
+        pressed_bg: .Some(p.active)
+        color: .Some(p.subtle)
+        radius: 6.0
+        pad: ui.Insets.xy(9.0, 5.0)
+        font: ui.Font { size_pt: 12.0, face: ui.FACE_MEDIUM }
+    })
+    let chip_st = v.style(ui.Style {
+        hover_bg: .Some(p.hover)
+        color: .Some(p.subtle)
+        radius: 6.0
+        pad: ui.Insets.xy(8.0, 4.0)
+        font: ui.Font { size_pt: 11.5, face: ui.FACE_REGULAR }
+    })
+    let chip_active_st = v.style(ui.Style {
+        bg: .Some(p.active)
+        color: .Some(p.text)
+        radius: 6.0
+        pad: ui.Insets.xy(8.0, 4.0)
+        font: ui.Font { size_pt: 11.5, face: ui.FACE_MEDIUM }
+    })
+
+    // Collect unique file tabs from session + workspace diffs.
+    let file_paths: Vec<str> = []
+    let file_sums: Vec<str> = []
+    let si: u64 = 0u64
+    while si < s.session_diffs.len() {
+        let f = s.session_diffs[si]
+        if !diff_file_seen(file_paths, f.path) {
+            file_paths.push(f.path.clone())
+            file_sums.push(diff_file_summary(f))
+        }
+        si += 1u64
+    }
+    let wi: u64 = 0u64
+    while wi < s.workspace_diffs.len() {
+        let f = s.workspace_diffs[wi]
+        if !diff_file_seen(file_paths, f.path) {
+            file_paths.push(f.path.clone())
+            file_sums.push(diff_file_summary(f))
+        }
+        wi += 1u64
+    }
+
+    v.row("diff-overlay", ui.Box { w: .Fill, h: .Fill, justify: .End, style: backdrop }) { mut v =>
+        v.key(ui.KeyIn.Escape, ui.Mods {}, .CloseDiff)
+        v.rect("left-div", ui.Box { w: .Fixed(1.0), h: .Fill, style: hairline_st })
+        v.col("panel", ui.Box { w: .Fixed(680.0), h: .Fill, gap: 12.0, style: panel }) { mut v =>
+            v.row("hdr", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
+                v.text("title", "Diff Review", title_st)
+                v.row("actions", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                    v.button_styled("refresh", "↻ Refresh", ghost_btn, .RefreshGitDiff)
+                    v.button_styled("close", "×", ghost_btn, .CloseDiff)
+                }
+            }
+            if s.git_diff_status != "" {
+                v.text("git-status", s.git_diff_status, muted_st)
+            }
+            if file_paths.len() > 0u64 {
+                v.row("files", ui.Box { w: .Fill, gap: 4.0, align: .Center }) { mut v =>
+                    let all_st = if s.diff_selected_path == "" { chip_active_st } else { chip_st }
+                    v.button_styled("all", "All (${file_paths.len()})", all_st, .SelectDiffFile(""))
+                    let fi: u64 = 0u64
+                    while fi < file_paths.len() && fi < 6u64 {
+                        let fp = file_paths[fi]
+                        let is_sel = s.diff_selected_path == fp
+                        let label = if file_sums[fi] != "" { "${fp} ${file_sums[fi]}" } else { fp.clone() }
+                        v.button_styled("f-${fi}", label, if is_sel { chip_active_st } else { chip_st }, .SelectDiffFile(fp.clone()))
+                        fi += 1u64
+                    }
+                }
+            }
+            v.rect("body-div", ui.Box { w: .Fill, h: .Fixed(1.0), style: hairline_st })
+            v.scroll("body", ui.Box { w: .Fill, h: .Fill, gap: 12.0 }) { mut v =>
+                let sel = s.diff_selected_path.clone()
+                if s.session_diffs.len() > 0u64 || sel == "" {
+                    v.text("sess-hdr", "Session edits (${s.session_diffs.len()})", section_st)
+                    let shown_sess: u64 = 0u64
+                    let i: u64 = 0u64
+                    while i < s.session_diffs.len() {
+                        if sel == "" || s.session_diffs[i].path == sel {
+                            draw_diff_file("sdiff-${i}", s.session_diffs[i], p, mut v)
+                            shown_sess += 1u64
+                        }
+                        i += 1u64
+                    }
+                    if shown_sess == 0u64 && sel == "" {
+                        v.text("sess-empty", "No edit/write tool diffs captured yet.", muted_st)
+                    }
+                }
+                if s.workspace_diffs.len() > 0u64 || sel == "" {
+                    v.text("ws-hdr", "Workspace git diff (${s.workspace_diffs.len()})", section_st)
+                    let shown_ws: u64 = 0u64
+                    let j: u64 = 0u64
+                    while j < s.workspace_diffs.len() {
+                        if sel == "" || s.workspace_diffs[j].path == sel {
+                            draw_diff_file("wdiff-${j}", s.workspace_diffs[j], p, mut v)
+                            shown_ws += 1u64
+                        }
+                        j += 1u64
+                    }
+                    if shown_ws == 0u64 && sel == "" {
+                        v.text("ws-empty", "No workspace changes loaded.", muted_st)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Overlay modal for the active `extension_ui_request` dialog.
+pub fn draw_ext_ui_modal(s: AppState, req: ExtUiKind, p: Palette, mut v: ui.View<Msg>) {
+    let backdrop = v.style(ui.Style {
+        bg: .Some(modal_backdrop_color(s.theme, p))
+        overlay: true
+        blocks_input: true
+        pad: ui.Insets.all(28.0)
+    })
+    let panel = v.style(ui.Style {
+        bg: .Some(p.card_bg)
+        border: .Some(p.divider)
+        border_w: 1.0
+        radius: 12.0
+        shadow_blur: 24.0
+        shadow_dy: 8.0
+        shadow_alpha: 0.16
+        pad: ui.Insets.all(20.0)
+    })
+    let title_st = v.style(ui.Style {
+        color: .Some(p.text)
+        font: ui.Font { size_pt: 15.0, face: ui.FACE_SEMIBOLD }
+    })
+    let body_st = v.style(ui.Style {
+        color: .Some(p.subtle)
+        font: ui.Font { size_pt: 13.0, line_height: 18.5 }
+    })
+    let primary_btn = v.style(ui.Style {
+        bg: .Some(p.accent_bg)
+        hover_bg: .Some(p.pine)
+        color: .Some(p.accent_text)
+        radius: 7.0
+        pad: ui.Insets.xy(13.0, 7.0)
+        font: ui.Font { size_pt: 12.0, face: ui.FACE_MEDIUM }
+    })
+    let danger_btn = v.style(ui.Style {
+        bg: .Some(p.love)
+        color: .Some(p.base)
+        radius: 7.0
+        pad: ui.Insets.xy(13.0, 7.0)
+        font: ui.Font { size_pt: 12.0, face: ui.FACE_MEDIUM }
+    })
+    let ghost_btn = v.style(ui.Style {
+        hover_bg: .Some(p.hover)
+        color: .Some(p.subtle)
+        radius: 7.0
+        pad: ui.Insets.xy(12.0, 7.0)
+        font: ui.Font { size_pt: 12.0, face: ui.FACE_MEDIUM }
+    })
+    let option_btn = v.style(ui.Style {
+        bg: .Some(p.base)
+        hover_bg: .Some(p.hover)
+        border: .Some(p.divider)
+        border_w: 1.0
+        color: .Some(p.text)
+        radius: 8.0
+        pad: ui.Insets.xy(12.0, 8.0)
+        font: ui.Font { size_pt: 12.5, face: ui.FACE_MEDIUM }
+    })
+    let field_st = v.style(ui.Style {
+        bg: .Some(p.base)
+        border: .Some(p.divider)
+        hover_border: .Some(p.muted)
+        border_w: 1.0
+        color: .Some(p.text)
+        radius: 8.0
+        pad: ui.Insets.xy(10.0, 7.0)
+        font: ui.Font { size_pt: 13.0 }
+    })
+
+    v.col("ext-modal", ui.Box { w: .Fill, h: .Fill, style: backdrop, align: .Center, justify: .Center }) { mut v =>
+        v.key(ui.KeyIn.Escape, ui.Mods {}, .ExtCancel)
+        v.col("card", ui.Box { w: .Fixed(520.0), gap: 14.0, style: panel }) { mut v =>
+            match req {
+                .Confirm { title, message, .. } => {
+                    v.text("title", title, title_st)
+                    if message != "" { v.text("msg", message, body_st) }
+                    v.row("actions", ui.Box { w: .Fill, gap: 8.0, justify: .End }) { mut v =>
+                        v.button_styled("cancel", "Cancel", ghost_btn, .ExtCancel)
+                        v.button_styled("deny", "Deny", danger_btn, .ExtConfirm(false))
+                        v.button_styled("approve", "Approve", primary_btn, .ExtConfirm(true))
+                    }
+                }
+                .Select { title, options, .. } => {
+                    v.text("title", title, title_st)
+                    v.col("options", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+                        let oi: u64 = 0u64
+                        while oi < options.len() {
+                            v.button_styled("opt-${oi}", options[oi], option_btn, .ExtSelect(options[oi].clone()))
+                            oi += 1u64
+                        }
+                    }
+                    v.row("actions", ui.Box { w: .Fill, gap: 8.0, justify: .End }) { mut v =>
+                        v.button_styled("cancel", "Cancel", ghost_btn, .ExtCancel)
+                    }
+                }
+                .Input { title, placeholder, .. } => {
+                    v.text("title", title, title_st)
+                    v.field("input", placeholder, s.dialog_draft, ui.FieldSpec { w: .Fill, h: .Fixed(38.0), style: field_st }, |move t| .ExtSetDraft(move t))
+                    v.row("actions", ui.Box { w: .Fill, gap: 8.0, justify: .End }) { mut v =>
+                        v.button_styled("cancel", "Cancel", ghost_btn, .ExtCancel)
+                        v.button_styled("submit", "Submit", primary_btn, .ExtSubmitDraft)
+                    }
+                }
+                .Editor { title, .. } => {
+                    v.text("title", title, title_st)
+                    v.field("editor", "Edit text…", s.dialog_draft, ui.FieldSpec { w: .Fill, h: .Fixed(90.0), style: field_st }, |move t| .ExtSetDraft(move t))
+                    v.row("actions", ui.Box { w: .Fill, gap: 8.0, justify: .End }) { mut v =>
+                        v.button_styled("cancel", "Cancel", ghost_btn, .ExtCancel)
+                        v.button_styled("submit", "Submit", primary_btn, .ExtSubmitDraft)
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+/// Overlay Model Picker modal with search filter.
+pub fn draw_model_picker(s: AppState, p: Palette, mut v: ui.View<Msg>) {
+    let backdrop = v.style(ui.Style {
+        bg: .Some(modal_backdrop_color(s.theme, p))
+        overlay: true
+        blocks_input: true
+        pad: ui.Insets.all(28.0)
+    })
+    let panel = v.style(ui.Style {
+        bg: .Some(p.card_bg)
+        border: .Some(p.divider)
+        border_w: 1.0
+        radius: 12.0
+        shadow_blur: 24.0
+        shadow_dy: 8.0
+        shadow_alpha: 0.16
+        pad: ui.Insets.all(18.0)
+    })
+    let title_st = v.style(ui.Style {
+        color: .Some(p.text)
+        font: ui.Font { size_pt: 15.0, face: ui.FACE_SEMIBOLD }
+    })
+    let muted_st = v.style(ui.Style {
+        color: .Some(p.muted_text)
+        font: ui.Font { size_pt: 11.5, face: ui.FACE_REGULAR }
+    })
+    let name_st = v.style(ui.Style {
+        color: .Some(p.text)
+        font: ui.Font { size_pt: 12.5, face: ui.FACE_MEDIUM }
+    })
+    let check_st = v.style(ui.Style {
+        color: .Some(p.pine)
+        font: ui.Font { size_pt: 12.5, face: ui.FACE_SEMIBOLD }
+    })
+    let close_st = v.style(ui.Style {
+        hover_bg: .Some(p.hover)
+        color: .Some(p.subtle)
+        radius: 6.0
+        pad: ui.Insets.xy(8.0, 4.0)
+        font: ui.Font { size_pt: 12.0, face: ui.FACE_MEDIUM }
+    })
+    let field_st = v.style(ui.Style {
+        bg: .Some(p.base)
+        border: .Some(p.divider)
+        hover_border: .Some(p.muted)
+        border_w: 1.0
+        color: .Some(p.text)
+        radius: 8.0
+        pad: ui.Insets.xy(10.0, 7.0)
+        font: ui.Font { size_pt: 13.0 }
+    })
+    let item_st = v.style(ui.Style {
+        hover_bg: .Some(p.hover)
+        radius: 8.0
+        pad: ui.Insets.xy(10.0, 8.0)
+    })
+    let active_item_st = v.style(ui.Style {
+        bg: .Some(p.active)
+        hover_bg: .Some(p.active)
+        radius: 8.0
+        pad: ui.Insets.xy(10.0, 8.0)
+    })
+
+    let active_id = match s.session.model {
+        .Some(m) => m.id.clone()
+        .None => ""
+    }
+
+    v.col("model-picker", ui.Box { w: .Fill, h: .Fill, style: backdrop, align: .Center, justify: .Center }) { mut v =>
+        v.key(ui.KeyIn.Escape, ui.Mods {}, .CloseModelPicker)
+        v.col("card", ui.Box { w: .Fixed(560.0), max_h: 520.0, gap: 12.0, style: panel }) { mut v =>
+            v.row("hdr", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
+                v.text("title", "Select Model", title_st)
+                v.button_styled("close", "×", close_st, .CloseModelPicker)
+            }
+            v.field("filter", "Filter by provider, name, or id…", s.model_filter, ui.FieldSpec { w: .Fill, h: .Fixed(36.0), style: field_st }, |move t| .SetModelFilter(move t))
+            v.scroll("list", ui.Box { w: .Fill, h: .Fill, gap: 2.0 }) { mut v =>
+                let shown: u64 = 0u64
+                let mi: u64 = 0u64
+                while mi < s.available_models.len() {
+                    let m = s.available_models[mi]
+                    if model_matches_filter(m, s.model_filter) {
+                        let is_active = m.id == active_id
+                        let row_st = if is_active { active_item_st } else { item_st }
+                        let display_name = if m.name != "" { m.name.clone() } else { m.id.clone() }
+                        let ctx = if m.context_window > 0u64 { " · ${format_tokens_compact(m.context_window)}" } else { "" }
+                        let rtag = if m.reasoning { " · reasoning" } else { "" }
+                        v.row("m-${mi}", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, gap: 8.0, style: row_st }) { mut v =>
+                            v.on_click(.SelectModel(m.provider.clone(), m.id.clone()))
+                            v.row("left", ui.Box { w: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                                v.text("chk", if is_active { "✓" } else { " " }, check_st)
+                                v.text("name", display_name, name_st)
+                            }
+                            v.text("meta", "${m.provider}${ctx}${rtag}", muted_st)
+                        }
+                        shown += 1u64
+                    }
+                    mi += 1u64
+                }
+                if shown == 0u64 {
+                    v.text("empty", "No matching models available.", muted_st)
+                }
+            }
+        }
+    }
+}
+
+/// Overlay Thinking Level Picker modal.
+pub fn draw_thinking_picker(s: AppState, p: Palette, mut v: ui.View<Msg>) {
+    let backdrop = v.style(ui.Style {
+        bg: .Some(modal_backdrop_color(s.theme, p))
+        overlay: true
+        blocks_input: true
+        pad: ui.Insets.all(28.0)
+    })
+    let panel = v.style(ui.Style {
+        bg: .Some(p.card_bg)
+        border: .Some(p.divider)
+        border_w: 1.0
+        radius: 12.0
+        shadow_blur: 24.0
+        shadow_dy: 8.0
+        shadow_alpha: 0.16
+        pad: ui.Insets.all(18.0)
+    })
+    let title_st = v.style(ui.Style {
+        color: .Some(p.text)
+        font: ui.Font { size_pt: 15.0, face: ui.FACE_SEMIBOLD }
+    })
+    let close_st = v.style(ui.Style {
+        hover_bg: .Some(p.hover)
+        color: .Some(p.subtle)
+        radius: 6.0
+        pad: ui.Insets.xy(8.0, 4.0)
+        font: ui.Font { size_pt: 12.0, face: ui.FACE_MEDIUM }
+    })
+    let name_st = v.style(ui.Style {
+        color: .Some(p.text)
+        font: ui.Font { size_pt: 13.0, face: ui.FACE_MEDIUM }
+    })
+    let check_st = v.style(ui.Style {
+        color: .Some(p.pine)
+        font: ui.Font { size_pt: 12.5, face: ui.FACE_SEMIBOLD }
+    })
+    let item_st = v.style(ui.Style {
+        hover_bg: .Some(p.hover)
+        radius: 8.0
+        pad: ui.Insets.xy(10.0, 8.0)
+    })
+    let active_st = v.style(ui.Style {
+        bg: .Some(p.active)
+        hover_bg: .Some(p.active)
+        radius: 8.0
+        pad: ui.Insets.xy(10.0, 8.0)
+    })
+
+    v.col("thinking-picker", ui.Box { w: .Fill, h: .Fill, style: backdrop, align: .Center, justify: .Center }) { mut v =>
+        v.key(ui.KeyIn.Escape, ui.Mods {}, .CloseThinkingPicker)
+        v.col("card", ui.Box { w: .Fixed(360.0), gap: 10.0, style: panel }) { mut v =>
+            v.row("hdr", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
+                v.text("title", "Thinking Level", title_st)
+                v.button_styled("close", "×", close_st, .CloseThinkingPicker)
+            }
+            v.col("levels", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+                if s.available_thinking_levels.len() == 0u64 {
+                    let is_active = s.session.thinking_level == "off"
+                    v.row("lvl-off", ui.Box { w: .Fill, gap: 8.0, align: .Center, style: if is_active { active_st } else { item_st } }) { mut v =>
+                        v.on_click(.SelectThinking("off"))
+                        v.text("chk", if is_active { "✓" } else { " " }, check_st)
+                        v.text("name", "off", name_st)
+                    }
+                } else {
+                    let li: u64 = 0u64
+                    while li < s.available_thinking_levels.len() {
+                        let lvl = s.available_thinking_levels[li]
+                        let is_active = lvl == s.session.thinking_level
+                        v.row("lvl-${li}", ui.Box { w: .Fill, gap: 8.0, align: .Center, style: if is_active { active_st } else { item_st } }) { mut v =>
+                            v.on_click(.SelectThinking(lvl.clone()))
+                            v.text("chk", if is_active { "✓" } else { " " }, check_st)
+                            v.text("name", lvl, name_st)
+                        }
+                        li += 1u64
+                    }
+                }
+            }
+        }
+    }
+}
