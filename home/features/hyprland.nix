@@ -718,6 +718,9 @@ in {
     o.bind("SUPER + CTRL + Z", "Zoom cursor in", "cursor-zoom")
     o.bind("SUPER + CTRL + ALT + Z", "Reset cursor zoom", "cursor-zoom-reset")
 
+    -- ─── On-screen keyboard ───
+    o.bind("SUPER + ALT + K", "On-screen keyboard", "toggle-osk")
+
     -- ─── Non-menu binds ───
     -- nil description keeps these out of the keybinding menu, exactly like the
     -- old plain bind/bindr/bindl/bindm entries.

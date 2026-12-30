@@ -748,6 +748,24 @@ in {
     fi
   '';
 
+  # ─── On-screen keyboard ───
+  # Toggles wvkbd, a wlr-layer-shell keyboard on the overlay layer so it stays
+  # visible above fullscreen games. wvkbd sends standard Linux keycodes under a
+  # full XKB keymap; XWayland/Wine/Proton windows translate them correctly
+  # (wtype's synthetic low keycodes arrive as the wrong characters there).
+  # Steam's own ShowGamepadTextInput keyboard is broken for Vulkan/Proton titles
+  # on Linux (steam-for-linux #13852, #13467), hence this independent OSK.
+  toggle-osk = pkgs.writeShellScriptBin "toggle-osk" ''
+    set -eu
+    if ${pkgs.procps}/bin/pgrep -x wvkbd-mobintl >/dev/null 2>&1; then
+      ${pkgs.procps}/bin/pkill -x wvkbd-mobintl
+    else
+      ${pkgs.util-linux}/bin/setsid ${pkgs.wvkbd}/bin/wvkbd-mobintl \
+        --wayland-layer overlay --non-exclusive -H 300 -L 300 \
+        </dev/null >/dev/null 2>&1 &
+    fi
+  '';
+
   # ─── Steam Bootstrap Repair ───
   # Steam skips bootstrap installation when steam.sh exists. A partial restore
   # can retain that script without its payload, causing runtime-unpack error 1

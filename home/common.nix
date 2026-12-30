@@ -225,6 +225,9 @@ in {
       # Cursor zoom
       hyprmag
 
+      # On-screen keyboard (Steam's Big Picture OSK is broken on Vulkan/Proton)
+      wvkbd
+
       # Transcoding
       ffmpeg-headless
 
@@ -311,6 +314,9 @@ in {
       # Cursor zoom
       cursor-zoom
       cursor-zoom-reset
+
+      # On-screen keyboard
+      toggle-osk
     ]);
 
   # ─── Browser flags for Wayland ───
