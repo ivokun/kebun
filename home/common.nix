@@ -32,6 +32,16 @@
     hyprland = import ../lib/hyprland.nix {inherit inputs system;};
   };
   claudeCode = pkgs.callPackage ../packages/claude-code {};
+  # OpenCode ACP fork (packages/opencode/opencode-v2.nix, variant = "acp")
+  # requires agy >= 1.6.3 for managed profile isolation; pinned nixpkgs is on
+  # 1.5.21. Drop this override once nixpkgs ships >= 1.6.3.
+  antigravityCli = pkgs.antigravity-cli.overrideAttrs (_prev: {
+    version = "1.6.6";
+    src = pkgs.fetchurl {
+      url = "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.6.6-5246849309868032/linux-x64/cli_linux_x64.tar.gz";
+      hash = "sha512-wJS8JvKOX+GAitncaDYssePTuqAt28dDHaha7naiQIh1Vss09BKBDMlThRsy5cuWZwE3ldV0sbz7tjfIn0nJag==";
+    };
+  });
   # Upstream routes a bare `claude` through its mise shim; kebun has no mise,
   # so install a wrapper that resolves Omarchy's active subscription account
   # and execs the real CLI (packages/claude-account).
@@ -137,12 +147,12 @@ in {
       claudeAccount
       inputs.luvus.packages.${system}.default
       # Antigravity CLI (`agy`): meta7's first-choice subagent runner, on Luvus
-      antigravity-cli
+      antigravityCli
       # `luvus agent start --kind antigravity` runs a literal `antigravity`
       # command, but the CLI only ships `agy`. Exec rather than symlink: Luvus
       # identifies the agent by its process name, which must be `agy`.
       (pkgs.writeShellScriptBin "antigravity" ''
-        exec ${lib.getExe antigravity-cli} "$@"
+        exec ${lib.getExe antigravityCli} "$@"
       '')
       # Official Linux beta repackaged from Anthropic's .deb (packages/claude-desktop)
       (pkgs.callPackage ../packages/claude-desktop {})
