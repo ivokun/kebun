@@ -102,6 +102,7 @@ in {
       -u GITHUB_ENTERPRISE_TOKEN \
       -u GH_ENTERPRISE_TOKEN \
       OPENCODE_DISABLE_AUTOUPDATE=1 \
+      ${pkgs.lib.optionalString (pkgs.opencode.passthru.acpEnabled or false) "OPENCODE_FLAGS=antigravity,acp_external_sessions,acp_generate_text,acp_mid_turn_steer,acp_tool_batch_split"} \
       ${pkgs.opencode}/bin/opencode "$@"
   '';
 

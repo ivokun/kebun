@@ -49,9 +49,24 @@
   # render every local MCP command with absolute Nix-store executables. This
   # prevents an earlier PATH entry from substituting a different `env`, MCP
   # server, or GitNexus binary at runtime.
+  acpEnabled = pkgs.opencode.passthru.acpEnabled or false;
   renderedConfig = assert lib.assertMsg (localMcpNames == expectedLocalMcpNames)
   "Every local OpenCode MCP server must receive an absolute command in home/features/opencode.nix";
     sourceConfig
+    // lib.optionalAttrs acpEnabled {
+      # Enable the ACP fork's Antigravity provider flags automatically when
+      # pkgs.opencode is built with `variant = "acp"`, leaving the readable
+      # source JSON free of fork-only settings for an easy switch to upstream.
+      experimental =
+        (sourceConfig.experimental or {})
+        // {
+          antigravity = true;
+          acp_external_sessions = true;
+          acp_generate_text = true;
+          acp_mid_turn_steer = true;
+          acp_tool_batch_split = true;
+        };
+    }
     // {
       # A relative instructions entry is workspace-relative in V2. Resolve
       # these shared policies to their immutable absolute store paths instead.

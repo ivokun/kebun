@@ -7,18 +7,43 @@
   ripgrep,
   stdenv,
   stdenvNoCC,
+  variant ? "acp",
   versionCheckHook,
   wayland,
   writableTmpDirAsHomeHook,
 }: let
-  version = "2.6.7";
+  # Pluggable source toggle so switching back to upstream OpenCode once
+  # anomalyco/opencode#68406 merges is a one-line change (`variant ? "upstream"`
+  # here, or passing `{ variant = "upstream"; }` in lib/opencode-overlay.nix).
+  variants = {
+    upstream = {
+      version = "2.6.7";
+      url = "https://github.com/anomalyco/opencode/archive/refs/tags/v2.6.7.tar.gz";
+      srcSha256 = "sha256-pkiPyOek0zTL6rzXarDC2mvJOozJckXx/H6IpHxELoc=";
+      nodeModulesHash = "sha256-sEpEq1jjM71fbwWG5+zAj7if8V97k7hrPAZiTOAGBcA=";
+      acpEnabled = false;
+    };
+    # Tracks anomalyco/opencode#68406 (ACP turn backend + Google Antigravity
+    # `agy acp` provider). Requires agy >= 1.6.3 for managed profile isolation.
+    acp = {
+      version = "2.6.7-acp.1";
+      url = "https://github.com/40960/opencode/archive/refs/tags/v2.6.7-acp.1.tar.gz";
+      srcSha256 = "sha256-xjxoByhoRBJVtd2kPmtJuj268FSeU49KueATt3Fu7vg=";
+      nodeModulesHash = "sha256-sfPuQYugnTV73AdAWAnN5ldIEBGQyKxYaQBQPxbuOG4=";
+      acpEnabled = true;
+    };
+  };
+  selected =
+    variants.${variant}
+    or (throw "Unknown opencode-v2 variant '${variant}' (expected one of: ${builtins.concatStringsSep ", " (builtins.attrNames variants)})");
+  version = selected.version;
   # Fetched at evaluation time, not with fetchFromGitHub: opencode-desktop.nix
   # imports upstream's nix/desktop.nix from this tree, which would otherwise be
   # import-from-derivation. The hash is the same one `nix flake prefetch
   # github:anomalyco/opencode/v<version>` prints.
   src = builtins.fetchTarball {
-    url = "https://github.com/anomalyco/opencode/archive/refs/tags/v${version}.tar.gz";
-    sha256 = "sha256-pkiPyOek0zTL6rzXarDC2mvJOozJckXx/H6IpHxELoc=";
+    url = selected.url;
+    sha256 = selected.srcSha256;
   };
 
   # V2 is not packaged by the pinned nixpkgs revision. Keep upstream's Bun
@@ -73,7 +98,7 @@
     # nix/hashes.json x86_64-linux value does not always match (v2.4.1's did,
     # v2.2.6's, v2.4.5's, v2.5.1's and v2.6.7's did not), so recompute rather than copy
     # on every bump.
-    outputHash = "sha256-sEpEq1jjM71fbwWG5+zAj7if8V97k7hrPAZiTOAGBcA=";
+    outputHash = selected.nodeModulesHash;
   };
 in
   stdenvNoCC.mkDerivation (finalAttrs: {
@@ -194,6 +219,8 @@ in
 
     passthru = {
       inherit (finalAttrs) env;
+      inherit variant;
+      inherit (selected) acpEnabled;
     };
 
     meta = {
