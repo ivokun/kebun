@@ -118,4 +118,17 @@ in {
     "en+" = moonshineFirewall;
     tailscale0 = moonshineFirewall;
   };
+
+  # Enable Wake-on-LAN (magic packet) on ume's wired NIC (enp4s0, r8169) so
+  # Moonlight on gamestation can wake ume. Carry 99-default.link's naming
+  # policies because systemd-udevd stops at the first matching .link file.
+  systemd.network.links."10-wired-wol" = {
+    matchConfig.PermanentMACAddress = "9c:6b:00:89:8a:d8";
+    linkConfig = {
+      NamePolicy = "keep kernel database onboard slot path";
+      AlternativeNamesPolicy = "database onboard slot path mac";
+      MACAddressPolicy = "persistent";
+      WakeOnLan = "magic";
+    };
+  };
 }
