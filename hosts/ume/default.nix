@@ -34,9 +34,7 @@
 
   # ─── Machine-specific kernel wiring (B550 / Vermeer desktop) ───
   # Follow the highest stable mainline kernel in the pinned nixpkgs
-  # (linuxPackages_latest = 7.3.x) instead of the 6.18 LTS default. The
-  # out-of-tree xpadneo driver is taken from boot.kernelPackages, so it is
-  # rebuilt against this kernel automatically.
+  # (linuxPackages_latest = 7.3.x) instead of the 6.18 LTS default.
   boot.kernelPackages = pkgs.linuxPackages_latest;
 
   # vhost_vsock is required by claude-desktop's Cowork VM; btusb serves the
@@ -114,8 +112,13 @@
   # ─── Steam ───
   programs.steam.enable = true;
 
-  # ─── Xpadneo (Xbox controllers over Bluetooth) ───
-  hardware.xpadneo.enable = true;
+  # ─── Xpadneo intentionally disabled ───
+  # xpadneo binds to Moonshine's virtual Bluetooth Xbox One uhid controller
+  # (0005:045E:0B20) and spoofs its PID to 0x028E (Xbox 360) while leaving
+  # hidraw emitting 0x0B20 reports, breaking Steam Input / Proton gamepads
+  # inside Moonshine streams (also noted in nixpkgs#606673). Kernel 7.3's
+  # built-in hid-microsoft + Steam HIDAPI handle Bluetooth Xbox pads natively.
+  hardware.xpadneo.enable = false;
 
   # ─── Desktop apps carried over from ivokun-htpc ───
   # Moonlight (game-stream client), Ryubing (the maintained Ryujinx fork —

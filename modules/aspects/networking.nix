@@ -68,16 +68,20 @@ in {
   systemd.network = {
     enable = true;
     networks = {
-      # Wired ethernet — DHCP auto-config
+      # Wired ethernet — DHCP auto-config (lower metric so wired always beats Wi-Fi)
       "10-wired" = {
         matchConfig.Name = "en*";
         networkConfig.DHCP = true;
+        dhcpV4Config.RouteMetric = 100;
+        ipv6AcceptRAConfig.RouteMetric = 100;
         routingPolicyRules = [lanFirst];
       };
       # WiFi is managed by iwd (iwd handles its own DHCP via systemd-networkd integration)
       "20-wifi" = {
         matchConfig.Name = "wl*";
         networkConfig.DHCP = true;
+        dhcpV4Config.RouteMetric = 600;
+        ipv6AcceptRAConfig.RouteMetric = 600;
         routingPolicyRules = [lanFirst];
       };
     };

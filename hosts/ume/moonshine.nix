@@ -8,10 +8,34 @@
 # — or run `curl -X POST http://localhost:47989/submit-pin -d pin=<PIN>` —
 # after selecting ume in Moonlight on gamestation.
 {
+  inputs,
   lib,
   pkgs,
   ...
 }: let
+  # Moonshine's sandbox hides host gamepad hidraw nodes by checking the HID
+  # report descriptor, /input children, and Valve's vendor ID (000028DE).
+  # 8BitDo USB dongles (VID 00002DC8, e.g. Ultimate 2 / Ultimate Wireless on
+  # ume) expose vendor-defined hidraw nodes without an /input child, so they
+  # leak into the sandbox and Proton's winebus grabs them as Controller 0/1
+  # ahead of the streamed Moonlight gamepad (breaking slot-0-only games like
+  # Elden Ring). Exclude 00002DC8 in hostdev.rs too so host 8BitDo dongles
+  # never enter the sandbox regardless of hidraw numbering.
+  moonshineWith8BitDoIsolation =
+    (pkgs.callPackage "${inputs.moonshine}/nix/package.nix" {
+      ferriscopeSrc = inputs.moonshine.inputs.ferriscope;
+    }).overrideAttrs
+    (old: {
+      postPatch =
+        (old.postPatch or "")
+        + ''
+          substituteInPlace src/sandbox/hostdev.rs \
+            --replace-fail \
+              'vendor.eq_ignore_ascii_case(VALVE_VENDOR)' \
+              '(vendor.eq_ignore_ascii_case(VALVE_VENDOR) || vendor.eq_ignore_ascii_case("00002DC8"))'
+        '';
+    });
+
   # Steam enforces a single instance per user. If desktop Steam is open on ume
   # when gamestation starts a stream, launching Steam would hand focus to the
   # desktop instance instead of Moonshine's headless compositor. Pre-commands
@@ -48,6 +72,7 @@
 in {
   services.moonshine = {
     enable = true;
+    package = moonshineWith8BitDoIsolation;
     user = "ivokun";
     # users.users.ivokun does not declare a fixed uid in modules/users.nix;
     # set the live uid explicitly so the module can order after user@1000.
@@ -78,9 +103,12 @@ in {
       application = [
         {
           title = "Steam";
+          # Omit -steamos3: SteamOS mode redirects Proton compatdata to
+          # ~/.local/share/Steam/steamapps/compatdata/ instead of the game's
+          # library (/mnt/entertainments/SteamLibrary/steamapps/compatdata/),
+          # hiding existing local saves for non-Steam-Cloud games.
           command = [
             "/run/current-system/sw/bin/steam"
-            "-steamos3"
             "steam://open/bigpicture"
           ];
           steam_integration = true;
@@ -94,7 +122,6 @@ in {
           library = "$HOME/.local/share/Steam";
           command = [
             "/run/current-system/sw/bin/steam"
-            "-steamos3"
             "-bigpicture"
             "steam://rungameid/{game_id}"
           ];
@@ -107,12 +134,17 @@ in {
   # Grant virtual-gamepad (/dev/uhid, /dev/uinput) and render access directly
   # to the Moonshine service so streaming works even when ume is locked or has
   # no active graphical seat, without adding ivokun to input/uinput globally.
-  systemd.services."moonshine@ivokun".serviceConfig.SupplementaryGroups = lib.mkForce [
-    "video"
-    "render"
-    "input"
-    "uinput"
-  ];
+  # Wait for network-online so enp4s0 is up before Moonshine starts mDNS.
+  systemd.services."moonshine@ivokun" = {
+    after = ["network-online.target"];
+    wants = ["network-online.target"];
+    serviceConfig.SupplementaryGroups = lib.mkForce [
+      "video"
+      "render"
+      "input"
+      "uinput"
+    ];
+  };
 
   networking.firewall.interfaces = {
     "en+" = moonshineFirewall;
