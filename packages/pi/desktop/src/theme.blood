@@ -1,22 +1,130 @@
 namespace pi_desktop
 
-/// Active visual theme (Dawn is default, matching kebun's lib/palette.nix).
+/// Selectable theme family (OpenCode default matches desktop assets/theme.json).
+@derive(Copy, Eq, Show)
+pub enum ThemePack {
+    OpenCode
+    RosePine
+}
+
+/// Color scheme preference (System resolves to Light by default on Wayland).
+@derive(Copy, Eq, Show)
+pub enum ColorScheme {
+    System
+    Light
+    Dark
+}
+
+/// Legacy visual theme enum kept for compatibility with existing callers/tests.
 @derive(Copy, Eq, Show)
 pub enum ThemeMode {
     Dawn
     Dark
 }
 
-/// Semantic color palette tokens derived from Rose Pine Dawn / Main,
-/// refined with warm OpenCode-inspired surfaces and subtle dividers.
+/// Resolves whether `scheme` renders in dark mode (`System` defaults to Light).
+pub fn is_dark(scheme: ColorScheme) -> bool {
+    scheme == .Dark
+}
+
+/// Returns the UI zoom multiplier for supported percentages (90 / 100 / 110 / 125).
+pub fn zoom_scale(zoom_pct: u64) -> f32 {
+    if zoom_pct == 90u64 {
+        0.9
+    } else if zoom_pct == 110u64 {
+        1.1
+    } else if zoom_pct == 125u64 {
+        1.25
+    } else {
+        1.0
+    }
+}
+
+/// Scales a base point size by the current UI zoom percentage.
+pub fn scaled_pt(pt: f32, zoom_pct: u64) -> f32 {
+    pt * zoom_scale(zoom_pct)
+}
+
+// OpenCode typography constants matching crates/opencode-ui/src/style.rs.
+pub const TYPO_UI_PT: f32 = 13.0
+pub const TYPO_UI_LH: f32 = 16.0
+pub const TYPO_UI_SMALL_PT: f32 = 12.0
+pub const TYPO_UI_SMALL_LH: f32 = 16.0
+pub const TYPO_MD_PT: f32 = 14.0
+pub const TYPO_MD_LH: f32 = 22.4
+pub const TYPO_BUBBLE_PT: f32 = 14.0
+pub const TYPO_BUBBLE_LH: f32 = 21.0
+pub const TYPO_H1_PT: f32 = 17.0
+pub const TYPO_H1_LH: f32 = 25.5
+pub const TYPO_H2_PT: f32 = 15.0
+pub const TYPO_H2_LH: f32 = 22.5
+pub const TYPO_H3_PT: f32 = 14.0
+pub const TYPO_H3_LH: f32 = 21.0
+pub const TYPO_CODE_PT: f32 = 13.0
+pub const TYPO_CODE_LH: f32 = 20.0
+
+/// One project/session avatar fill + border swatch pair from `theme.json`.
+@derive(Copy)
+pub struct AvatarSwatch {
+    pub bg: ui.Color
+    pub border: ui.Color
+}
+
+/// Complete semantic color palette for Pi Desktop.
+///
+/// Defaults use exact OpenCode v2.6 (`apps/desktop/assets/theme.json`) Light/Dark
+/// values; `ThemePack.RosePine` provides kebun's Rose Pine Dawn/Main alternate.
 @derive(Copy)
 pub struct Palette {
+    pub pack: ThemePack
+    pub dark: bool
+    // Core OpenCode surface tokens
+    pub bg_base: ui.Color
+    pub bg_deep: ui.Color
+    pub layer1: ui.Color
+    pub layer2: ui.Color
+    pub layer3: ui.Color
+    pub contrast: ui.Color
+    pub icon_button_contrast: ui.Color
+    pub inverse: ui.Color
+    pub text: ui.Color
+    pub muted: ui.Color
+    pub faint: ui.Color
+    pub text_contrast: ui.Color
+    pub accent: ui.Color
+    pub accent_hover: ui.Color
+    pub bg_accent: ui.Color
+    pub border_base: ui.Color
+    pub border_muted: ui.Color
+    pub border_strong: ui.Color
+    pub border_focus: ui.Color
+    pub hover: ui.Color
+    pub row_active: ui.Color
+    pub scrim: ui.Color
+    // State colors
+    pub success: ui.Color
+    pub success_bg: ui.Color
+    pub danger: ui.Color
+    pub danger_bg: ui.Color
+    pub warning: ui.Color
+    pub warning_bg: ui.Color
+    pub info: ui.Color
+    pub info_bg: ui.Color
+    // Code & diff colors
+    pub inline_code_bg: ui.Color
+    pub code_bg: ui.Color
+    pub code_path_bg: ui.Color
+    pub code_path_fg: ui.Color
+    pub diff_add_bg: ui.Color
+    pub diff_del_bg: ui.Color
+    pub diff_add_bar: ui.Color
+    pub diff_del_bar: ui.Color
+    pub avatar_fg: ui.Color
+    // Backwards-compatible semantic aliases used across existing views/modals
     pub base: ui.Color
     pub surface: ui.Color
     pub overlay: ui.Color
-    pub muted: ui.Color
     pub selection: ui.Color
-    pub text: ui.Color
     pub subtle: ui.Color
     pub muted_text: ui.Color
     pub love: ui.Color
@@ -25,16 +133,11 @@ pub struct Palette {
     pub pine: ui.Color
     pub foam: ui.Color
     pub iris: ui.Color
-    // M5b semantic surface & interaction tokens
     pub sidebar_bg: ui.Color
     pub card_bg: ui.Color
     pub divider: ui.Color
-    pub hover: ui.Color
     pub active: ui.Color
-    pub code_bg: ui.Color
     pub user_bubble_bg: ui.Color
-    pub diff_add_bg: ui.Color
-    pub diff_del_bg: ui.Color
     pub accent_bg: ui.Color
     pub accent_text: ui.Color
 }
@@ -43,75 +146,439 @@ priv fn c(rgb: u32) -> ui.Color {
     ui.Color.from_rgb(rgb, 1.0)
 }
 
-/// Returns the semantic palette for `mode`.
-/// Dawn hexes match `lib/palette.nix` verbatim; Dark uses Rose Pine Main.
+priv fn ca(rgb: u32, a: f32) -> ui.Color {
+    ui.Color.from_rgb(rgb, a)
+}
+
+/// Returns one of the 9 exact OpenCode `theme.json` avatar swatch pairs.
+pub fn avatar_swatch_index(p: Palette, ix: u64) -> AvatarSwatch {
+    let slot = ix % 9u64
+    if !p.dark {
+        match slot {
+            0u64 => AvatarSwatch { bg: c(0x3250dfu32), border: c(0x2c47c8u32) } // blue
+            1u64 => AvatarSwatch { bg: c(0x0096b8u32), border: c(0x007d9bu32) } // cyan
+            2u64 => AvatarSwatch { bg: c(0x5c5c5cu32), border: c(0x3a3a3au32) } // gray
+            3u64 => AvatarSwatch { bg: c(0x2eaf5au32), border: c(0x198b43u32) } // green
+            4u64 => AvatarSwatch { bg: c(0xee7330u32), border: c(0xd16427u32) } // orange
+            5u64 => AvatarSwatch { bg: c(0xe4429eu32), border: c(0xc83d8bu32) } // pink
+            6u64 => AvatarSwatch { bg: c(0x623be2u32), border: c(0x5230c2u32) } // purple
+            7u64 => AvatarSwatch { bg: c(0xd92e3cu32), border: c(0xb82d35u32) } // red
+            _ => AvatarSwatch { bg: c(0xe7af36u32), border: c(0xcb9f34u32) }    // yellow
+        }
+    } else {
+        match slot {
+            0u64 => AvatarSwatch { bg: c(0x263fa9u32), border: c(0x7698fdu32) } // blue
+            1u64 => AvatarSwatch { bg: c(0x005a6eu32), border: c(0x0096b8u32) } // cyan
+            2u64 => AvatarSwatch { bg: c(0x5c5c5cu32), border: c(0xaeaeaeu32) } // gray
+            3u64 => AvatarSwatch { bg: c(0x196130u32), border: c(0x49c970u32) } // green
+            4u64 => AvatarSwatch { bg: c(0x723d22u32), border: c(0xff8648u32) } // orange
+            5u64 => AvatarSwatch { bg: c(0x8c2d61u32), border: c(0xe4429eu32) } // pink
+            6u64 => AvatarSwatch { bg: c(0x361f83u32), border: c(0x7152f4u32) } // purple
+            7u64 => AvatarSwatch { bg: c(0x7a1f23u32), border: c(0xd92e3cu32) } // red
+            _ => AvatarSwatch { bg: c(0x68552bu32), border: c(0xe7af36u32) }    // yellow
+        }
+    }
+}
+
+/// Deterministically picks an avatar swatch pair for a project/session key.
+pub fn avatar_swatch(p: Palette, key: str) -> AvatarSwatch {
+    let h: u64 = 5381u64
+    let i: u64 = 0u64
+    while i < key.len() {
+        h = (h * 33u64 + key.byte(i).to_u64()) % 1_000_003u64
+        i += 1u64
+    }
+    avatar_swatch_index(p, h)
+}
+
+/// Returns the first ASCII alphanumeric character uppercased, falling back to `"P"`.
+pub fn avatar_letter(name: str) -> str {
+    let i: u64 = 0u64
+    while i < name.len() {
+        let b = name.byte(i)
+        if b >= 0x41u8 && b <= 0x5Au8 {
+            let out = std.bytes.Bytes.with_capacity(1u64)
+            out.push_byte(b)
+            return out.into_str_lossy()
+        }
+        if b >= 0x61u8 && b <= 0x7Au8 {
+            let out = std.bytes.Bytes.with_capacity(1u64)
+            out.push_byte(b - 32u8)
+            return out.into_str_lossy()
+        }
+        if b >= 0x30u8 && b <= 0x39u8 {
+            let out = std.bytes.Bytes.with_capacity(1u64)
+            out.push_byte(b)
+            return out.into_str_lossy()
+        }
+        i += 1u64
+    }
+    "P"
+}
+
+priv fn opencode_light() -> Palette {
+    let bg_base = c(0xffffffu32)
+    let bg_deep = c(0xfafafau32)
+    let layer1 = c(0xfafafau32)
+    let layer2 = c(0xf2f2f2u32)
+    let layer3 = c(0xeeeeeeu32)
+    let contrast = c(0x242424u32)
+    let inverse = c(0x161616u32)
+    let text = c(0x161616u32)
+    let muted = c(0x5c5c5cu32)
+    let faint = c(0x808080u32)
+    let text_contrast = c(0xffffffu32)
+    let accent = c(0x3b5cf6u32)
+    let accent_hover = c(0x0b34f4u32)
+    let border_base = ca(0x000000u32, 0.10)
+    let border_muted = ca(0x000000u32, 0.08)
+    let border_strong = ca(0x000000u32, 0.20)
+    let border_focus = c(0x7698fdu32)
+    let hover = ca(0x000000u32, 0.04)
+    let row_active = ca(0x000000u32, 0.08)
+    let scrim = ca(0x000000u32, 0.40)
+    let success = c(0x198b43u32)
+    let danger = c(0xb82d35u32)
+    let warning = c(0xcb9f34u32)
+    let info = c(0x3250dfu32)
+    Palette {
+        pack: .OpenCode
+        dark: false
+        bg_base
+        bg_deep
+        layer1
+        layer2
+        layer3
+        contrast
+        icon_button_contrast: contrast
+        inverse
+        text
+        muted
+        faint
+        text_contrast
+        accent
+        accent_hover
+        bg_accent: accent
+        border_base
+        border_muted
+        border_strong
+        border_focus
+        hover
+        row_active
+        scrim
+        success
+        success_bg: c(0xe7f9eau32)
+        danger
+        danger_bg: c(0xfcecebu32)
+        warning
+        warning_bg: c(0xfefaecu32)
+        info
+        info_bg: c(0xecf1feu32)
+        inline_code_bg: c(0xf2f2f2u32)
+        code_bg: c(0xfafafau32)
+        code_path_bg: c(0xe2f7fbu32)
+        code_path_fg: c(0x2c47c8u32)
+        diff_add_bg: c(0xe7f9eau32)
+        diff_del_bg: c(0xfcecebu32)
+        diff_add_bar: c(0x2eaf5au32)
+        diff_del_bar: c(0xd92e3cu32)
+        avatar_fg: c(0xffffffu32)
+        // Aliases
+        base: bg_base
+        surface: layer1
+        overlay: layer2
+        selection: row_active
+        subtle: muted
+        muted_text: faint
+        love: danger
+        gold: warning
+        rose: danger
+        pine: success
+        foam: info
+        iris: c(0x623be2u32)
+        sidebar_bg: bg_deep
+        card_bg: bg_base
+        divider: border_base
+        active: row_active
+        user_bubble_bg: layer2
+        accent_bg: contrast
+        accent_text: text_contrast
+    }
+}
+
+priv fn opencode_dark() -> Palette {
+    let bg_base = c(0x161616u32)
+    let bg_deep = c(0x080808u32)
+    let layer1 = c(0x242424u32)
+    let layer2 = c(0x2e2e2eu32)
+    let layer3 = c(0x3a3a3au32)
+    let contrast = c(0x5c5c5cu32)
+    let icon_button_contrast = c(0xdbdbdbu32)
+    let inverse = c(0xffffffu32)
+    let text = c(0xfafafau32)
+    let muted = c(0xaeaeaeu32)
+    let faint = c(0x808080u32)
+    let text_contrast = c(0xfafafau32)
+    let accent = c(0xa2bcffu32)
+    let accent_hover = c(0xc3d4fdu32)
+    let bg_accent = c(0x3b5cf6u32)
+    let border_base = ca(0xffffffu32, 0.10)
+    let border_muted = ca(0xffffffu32, 0.08)
+    let border_strong = ca(0xffffffu32, 0.20)
+    let border_focus = c(0xa2bcffu32)
+    let hover = ca(0xffffffu32, 0.06)
+    let row_active = ca(0xffffffu32, 0.10)
+    let scrim = ca(0x000000u32, 0.60)
+    let success = c(0x6bd586u32)
+    let danger = c(0xf17471u32)
+    let warning = c(0xf2cf76u32)
+    let info = c(0x7698fdu32)
+    Palette {
+        pack: .OpenCode
+        dark: true
+        bg_base
+        bg_deep
+        layer1
+        layer2
+        layer3
+        contrast
+        icon_button_contrast
+        inverse
+        text
+        muted
+        faint
+        text_contrast
+        accent
+        accent_hover
+        bg_accent
+        border_base
+        border_muted
+        border_strong
+        border_focus
+        hover
+        row_active
+        scrim
+        success
+        success_bg: c(0x14361du32)
+        danger
+        danger_bg: c(0x461516u32)
+        warning
+        warning_bg: c(0x4b4025u32)
+        info
+        info_bg: c(0x021945u32)
+        inline_code_bg: c(0x2e2e2eu32)
+        code_bg: c(0x161616u32)
+        code_path_bg: c(0x00353fu32)
+        code_path_fg: c(0xc3d4fdu32)
+        diff_add_bg: c(0x14361du32)
+        diff_del_bg: c(0x461516u32)
+        diff_add_bar: c(0x49c970u32)
+        diff_del_bar: c(0xf1484fu32)
+        avatar_fg: c(0xffffffu32)
+        // Aliases
+        base: bg_base
+        surface: layer1
+        overlay: layer2
+        selection: row_active
+        subtle: muted
+        muted_text: faint
+        love: danger
+        gold: warning
+        rose: danger
+        pine: success
+        foam: info
+        iris: c(0x9e99f7u32)
+        sidebar_bg: bg_deep
+        card_bg: layer1
+        divider: border_base
+        active: row_active
+        user_bubble_bg: layer2
+        accent_bg: inverse
+        accent_text: bg_base
+    }
+}
+
+priv fn rose_pine_dawn() -> Palette {
+    let base = c(0xfaf4edu32)
+    let deep = c(0xf4eee7u32)
+    let surface = c(0xede7e1u32)
+    let overlay = c(0xf2e9e1u32)
+    let text = c(0x575279u32)
+    let subtle = c(0x797593u32)
+    let muted_text = c(0x9893a5u32)
+    let love = c(0xb4637au32)
+    let gold = c(0xea9d34u32)
+    let rose = c(0xd7827eu32)
+    let pine = c(0x286983u32)
+    let foam = c(0x56949fu32)
+    let iris = c(0x907aa9u32)
+    let divider = ui.Color.over_srgb(base, text, 0.08)
+    let hover = ui.Color.over_srgb(base, text, 0.05)
+    let active = ui.Color.over_srgb(base, text, 0.09)
+    let add_bg = ui.Color.over_srgb(base, pine, 0.10)
+    let del_bg = ui.Color.over_srgb(base, love, 0.10)
+    Palette {
+        pack: .RosePine
+        dark: false
+        bg_base: base
+        bg_deep: deep
+        layer1: surface
+        layer2: overlay
+        layer3: c(0xdfdad9u32)
+        contrast: c(0x2d2a3eu32)
+        icon_button_contrast: c(0x2d2a3eu32)
+        inverse: text
+        text
+        muted: subtle
+        faint: muted_text
+        text_contrast: base
+        accent: foam
+        accent_hover: pine
+        bg_accent: pine
+        border_base: divider
+        border_muted: ui.Color.over_srgb(base, text, 0.06)
+        border_strong: c(0xcecacdu32)
+        border_focus: foam
+        hover
+        row_active: active
+        scrim: ui.Color.with_alpha(text, 0.25)
+        success: pine
+        success_bg: add_bg
+        danger: love
+        danger_bg: del_bg
+        warning: gold
+        warning_bg: ui.Color.over_srgb(base, gold, 0.12)
+        info: foam
+        info_bg: ui.Color.over_srgb(base, foam, 0.12)
+        inline_code_bg: c(0xf2ece4u32)
+        code_bg: c(0xf2ece4u32)
+        code_path_bg: ui.Color.over_srgb(base, foam, 0.14)
+        code_path_fg: pine
+        diff_add_bg: add_bg
+        diff_del_bg: del_bg
+        diff_add_bar: pine
+        diff_del_bar: love
+        avatar_fg: c(0xffffffu32)
+        // Aliases
+        base
+        surface
+        overlay
+        selection: active
+        subtle
+        muted_text
+        love
+        gold
+        rose
+        pine
+        foam
+        iris
+        sidebar_bg: deep
+        card_bg: c(0xfffcf9u32)
+        divider
+        active
+        user_bubble_bg: c(0xefe8dfu32)
+        accent_bg: c(0x2d2a3eu32)
+        accent_text: base
+    }
+}
+
+priv fn rose_pine_dark() -> Palette {
+    let base = c(0x191724u32)
+    let deep = c(0x161420u32)
+    let surface = c(0x1f1d2eu32)
+    let overlay = c(0x26233au32)
+    let text = c(0xe0def4u32)
+    let subtle = c(0x908caau32)
+    let muted_text = c(0x6e6a86u32)
+    let love = c(0xeb6f92u32)
+    let gold = c(0xf6c177u32)
+    let rose = c(0xebbcbau32)
+    let pine = c(0x31748fu32)
+    let foam = c(0x9ccfd8u32)
+    let iris = c(0xc4a7e7u32)
+    let divider = ui.Color.over_srgb(base, text, 0.08)
+    let hover = ui.Color.over_srgb(base, text, 0.05)
+    let active = ui.Color.over_srgb(base, text, 0.09)
+    let add_bg = ui.Color.over_srgb(base, pine, 0.14)
+    let del_bg = ui.Color.over_srgb(base, love, 0.14)
+    Palette {
+        pack: .RosePine
+        dark: true
+        bg_base: base
+        bg_deep: deep
+        layer1: surface
+        layer2: overlay
+        layer3: c(0x403d52u32)
+        contrast: c(0x524f67u32)
+        icon_button_contrast: text
+        inverse: text
+        text
+        muted: subtle
+        faint: muted_text
+        text_contrast: base
+        accent: foam
+        accent_hover: iris
+        bg_accent: pine
+        border_base: divider
+        border_muted: ui.Color.over_srgb(base, text, 0.06)
+        border_strong: muted_text
+        border_focus: foam
+        hover
+        row_active: active
+        scrim: ui.Color.with_alpha(deep, 0.65)
+        success: foam
+        success_bg: add_bg
+        danger: love
+        danger_bg: del_bg
+        warning: gold
+        warning_bg: ui.Color.over_srgb(base, gold, 0.14)
+        info: iris
+        info_bg: ui.Color.over_srgb(base, iris, 0.14)
+        inline_code_bg: c(0x232036u32)
+        code_bg: c(0x232036u32)
+        code_path_bg: ui.Color.over_srgb(base, foam, 0.14)
+        code_path_fg: foam
+        diff_add_bg: add_bg
+        diff_del_bg: del_bg
+        diff_add_bar: foam
+        diff_del_bar: love
+        avatar_fg: c(0xffffffu32)
+        // Aliases
+        base
+        surface
+        overlay
+        selection: active
+        subtle
+        muted_text
+        love
+        gold
+        rose
+        pine
+        foam
+        iris
+        sidebar_bg: deep
+        card_bg: c(0x211e30u32)
+        divider
+        active
+        user_bubble_bg: c(0x2a2740u32)
+        accent_bg: text
+        accent_text: base
+    }
+}
+
+/// Returns the semantic palette for `(pack, scheme)`.
+pub fn palette_for_pack(pack: ThemePack, scheme: ColorScheme) -> Palette {
+    let dark = is_dark(scheme)
+    match pack {
+        .OpenCode => if dark { opencode_dark() } else { opencode_light() }
+        .RosePine => if dark { rose_pine_dark() } else { rose_pine_dawn() }
+    }
+}
+
+/// Legacy entrypoint returning the default OpenCode palette for `mode`.
 pub fn palette_for(mode: ThemeMode) -> Palette {
     match mode {
-        .Dawn => {
-            let base = c(0xfaf4edu32)
-            let text = c(0x575279u32)
-            let pine = c(0x286983u32)
-            let love = c(0xb4637au32)
-            Palette {
-                base
-                surface: c(0xede7e1u32)
-                overlay: c(0xf2e9e1u32)
-                muted: c(0xcecacdu32)
-                selection: c(0xdfdad9u32)
-                text
-                subtle: c(0x797593u32)
-                muted_text: c(0x9893a5u32)
-                love
-                gold: c(0xea9d34u32)
-                rose: c(0xd7827eu32)
-                pine
-                foam: c(0x56949fu32)
-                iris: c(0x907aa9u32)
-                sidebar_bg: c(0xf4eee7u32)
-                card_bg: c(0xfffcf9u32)
-                divider: ui.Color.over_srgb(base, text, 0.08)
-                hover: ui.Color.over_srgb(base, text, 0.05)
-                active: ui.Color.over_srgb(base, text, 0.09)
-                code_bg: c(0xf2ece4u32)
-                user_bubble_bg: c(0xefe8dfu32)
-                diff_add_bg: ui.Color.over_srgb(base, pine, 0.10)
-                diff_del_bg: ui.Color.over_srgb(base, love, 0.10)
-                accent_bg: c(0x2d2a3eu32)
-                accent_text: c(0xfaf4edu32)
-            }
-        }
-        .Dark => {
-            let base = c(0x191724u32)
-            let text = c(0xe0def4u32)
-            let pine = c(0x31748fu32)
-            let love = c(0xeb6f92u32)
-            Palette {
-                base
-                surface: c(0x1f1d2eu32)
-                overlay: c(0x26233au32)
-                muted: c(0x6e6a86u32)
-                selection: c(0x403d52u32)
-                text
-                subtle: c(0x908caau32)
-                muted_text: c(0x6e6a86u32)
-                love
-                gold: c(0xf6c177u32)
-                rose: c(0xebbcbau32)
-                pine
-                foam: c(0x9ccfd8u32)
-                iris: c(0xc4a7e7u32)
-                sidebar_bg: c(0x161420u32)
-                card_bg: c(0x211e30u32)
-                divider: ui.Color.over_srgb(base, text, 0.08)
-                hover: ui.Color.over_srgb(base, text, 0.05)
-                active: ui.Color.over_srgb(base, text, 0.09)
-                code_bg: c(0x232036u32)
-                user_bubble_bg: c(0x2a2740u32)
-                diff_add_bg: ui.Color.over_srgb(base, pine, 0.10)
-                diff_del_bg: ui.Color.over_srgb(base, love, 0.10)
-                accent_bg: c(0xe0def4u32)
-                accent_text: c(0x191724u32)
-            }
-        }
+        .Dawn => opencode_light()
+        .Dark => opencode_dark()
     }
 }

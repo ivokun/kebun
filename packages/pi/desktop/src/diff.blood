@@ -20,7 +20,33 @@ pub struct DiffLine {
 pub struct FileDiff {
     pub path: str
     pub summary: str
+    pub status: str = "M"
+    pub adds: u64 = 0u64
+    pub dels: u64 = 0u64
+    pub dir_path: str = ""
+    pub file_name: str = ""
     pub lines: Vec<DiffLine> = []
+}
+
+/// Line-numbered row for Unified diff view.
+pub struct UnifiedRow {
+    pub kind: DiffLineKind
+    pub old_no: Option<u64>
+    pub new_no: Option<u64>
+    pub text: str
+    pub gap_label: str = ""
+}
+
+/// Side-by-side row for Split diff view.
+pub struct SplitRow {
+    pub is_separator: bool = false
+    pub sep_label: str = ""
+    pub old_no: Option<u64> = .None
+    pub old_text: str = ""
+    pub old_kind: DiffLineKind = .Context
+    pub new_no: Option<u64> = .None
+    pub new_text: str = ""
+    pub new_kind: DiffLineKind = .Context
 }
 
 priv fn split_lf_lines(raw: str) -> Vec<str> {
@@ -48,6 +74,24 @@ priv fn split_lf_lines(raw: str) -> Vec<str> {
     out
 }
 
+priv fn split_dir_and_name(path: str) -> (str, str) {
+    let last_slash: Option<u64> = .None
+    let i: u64 = 0u64
+    while i < path.len() {
+        if path.byte(i) == 0x2Fu8 {
+            last_slash = .Some(i)
+        }
+        i += 1u64
+    }
+    match last_slash {
+        .Some(pos) => (
+            path[0u64..(pos + 1u64)].clone(),
+            if pos + 1u64 < path.len() { path[(pos + 1u64)..path.len()].clone() } else { path.clone() },
+        )
+        .None => ("", path.clone())
+    }
+}
+
 priv fn classify_diff_line(line: str) -> DiffLineKind {
     if line.starts_with("@@") { return .Hunk }
     if line.starts_with("+++") || line.starts_with("---") || line.starts_with("diff --git ")
@@ -61,7 +105,6 @@ priv fn classify_diff_line(line: str) -> DiffLineKind {
 }
 
 priv fn parse_diff_git_path(line: str) -> str {
-    // Expected shape: `diff --git a/path b/path`
     let marker = " b/"
     if (try line.find(marker)).ok() is .Some(pos) {
         let start = pos + marker.len()
@@ -72,7 +115,23 @@ priv fn parse_diff_git_path(line: str) -> str {
     ""
 }
 
-priv fn summarize_lines(lines: Vec<DiffLine>) -> str {
+priv fn detect_diff_status(lines: Vec<DiffLine>, hint: str) -> str {
+    if hint != "" { return hint.clone() }
+    let i: u64 = 0u64
+    while i < lines.len() {
+        let t = lines[i].text
+        if t.starts_with("new file mode") || t == "--- /dev/null" {
+            return "A"
+        }
+        if t.starts_with("deleted file mode") || t == "+++ /dev/null" {
+            return "D"
+        }
+        i += 1u64
+    }
+    "M"
+}
+
+priv fn count_adds_dels(lines: Vec<DiffLine>) -> (u64, u64) {
     let adds: u64 = 0u64
     let dels: u64 = 0u64
     let i: u64 = 0u64
@@ -84,7 +143,23 @@ priv fn summarize_lines(lines: Vec<DiffLine>) -> str {
         }
         i += 1u64
     }
-    "+${adds} -${dels}"
+    (adds, dels)
+}
+
+priv fn make_file_diff(path: str, status_hint: str, lines: Vec<DiffLine>) -> FileDiff {
+    let (adds, dels) = count_adds_dels(lines)
+    let status = detect_diff_status(lines, status_hint)
+    let (dir_path, file_name) = split_dir_and_name(path)
+    FileDiff {
+        path: path.clone()
+        summary: "+${adds} -${dels}"
+        status
+        adds
+        dels
+        dir_path
+        file_name
+        lines: lines.clone()
+    }
 }
 
 /// Parses `git diff` / unified diff text into per-file `FileDiff` entries.
@@ -101,12 +176,8 @@ pub fn parse_unified_diff(raw: str) -> Vec<FileDiff> {
         let line = lines[i]
         if line.starts_with("diff --git ") {
             if has_file {
-                let sum = summarize_lines(cur_lines)
-                files.push(FileDiff {
-                    path: if cur_path != "" { cur_path.clone() } else { "diff" }
-                    summary: sum
-                    lines: cur_lines.clone()
-                })
+                let p = if cur_path != "" { cur_path.clone() } else { "diff" }
+                files.push(make_file_diff(p, "", cur_lines.clone()))
                 cur_lines.clear()
             }
             has_file = true
@@ -131,14 +202,214 @@ pub fn parse_unified_diff(raw: str) -> Vec<FileDiff> {
     }
 
     if has_file && cur_lines.len() > 0u64 {
-        let sum = summarize_lines(cur_lines)
-        files.push(FileDiff {
-            path: if cur_path != "" { cur_path } else { "diff" }
-            summary: sum
-            lines: cur_lines
-        })
+        let p = if cur_path != "" { cur_path } else { "diff" }
+        files.push(make_file_diff(p, "", cur_lines))
     }
     files
+}
+
+priv fn parse_u64_prefix(s: str, start: u64) -> (u64, u64) {
+    let val: u64 = 0u64
+    let i = start
+    while i < s.len() {
+        let b = s.byte(i)
+        if b >= 0x30u8 && b <= 0x39u8 {
+            val = val * 10u64 + (b - 0x30u8).to_u64()
+            i += 1u64
+        } else {
+            break
+        }
+    }
+    (val, i)
+}
+
+/// Parses a unified diff hunk header (`@@ -old_start[,old_n] +new_start[,new_n] @@`).
+pub fn parse_hunk_header(line: str) -> Option<(u64, u64)> {
+    if !line.starts_with("@@ ") { return .None }
+    let i: u64 = 3u64
+    while i < line.len() && line.byte(i) != 0x2Du8 { // '-'
+        i += 1u64
+    }
+    if i >= line.len() { return .None }
+    let (old_start, after_old) = parse_u64_prefix(line, i + 1u64)
+    let j = after_old
+    while j < line.len() && line.byte(j) != 0x2Bu8 { // '+'
+        j += 1u64
+    }
+    if j >= line.len() { return .None }
+    let (new_start, _) = parse_u64_prefix(line, j + 1u64)
+    .Some((old_start, new_start))
+}
+
+priv fn strip_diff_prefix(line: str, kind: DiffLineKind) -> str {
+    if line.len() == 0u64 { return "" }
+    let first = line.byte(0u64)
+    match kind {
+        .Add => if first == 0x2Bu8 { line[1u64..line.len()].clone() } else { line.clone() }
+        .Del => if first == 0x2Du8 { line[1u64..line.len()].clone() } else { line.clone() }
+        .Context => if first == 0x20u8 { line[1u64..line.len()].clone() } else { line.clone() }
+        _ => line.clone()
+    }
+}
+
+priv fn gap_text(skipped: u64) -> str {
+    if skipped == 1u64 {
+        "⇕ 1 unmodified line"
+    } else {
+        "⇕ ${skipped} unmodified lines"
+    }
+}
+
+/// Builds line-numbered rows for the Unified diff view.
+pub fn build_unified_rows(f: FileDiff) -> Vec<UnifiedRow> {
+    let out: Vec<UnifiedRow> = []
+    let old_no: u64 = 1u64
+    let new_no: u64 = 1u64
+    let prev_end_new: Option<u64> = .None
+
+    let i: u64 = 0u64
+    while i < f.lines.len() {
+        let dl = f.lines[i]
+        match dl.kind {
+            .Header => {}
+            .Hunk => {
+                if parse_hunk_header(dl.text) is .Some((os, ns)) {
+                    if prev_end_new is .Some(prev) {
+                        if ns > prev {
+                            let skipped = ns - prev
+                            out.push(UnifiedRow {
+                                kind: .Hunk
+                                old_no: .None
+                                new_no: .None
+                                text: ""
+                                gap_label: gap_text(skipped)
+                            })
+                        }
+                    }
+                    old_no = if os == 0u64 { 1u64 } else { os }
+                    new_no = if ns == 0u64 { 1u64 } else { ns }
+                    prev_end_new = .Some(new_no)
+                }
+            }
+            .Context => {
+                out.push(UnifiedRow {
+                    kind: .Context
+                    old_no: .Some(old_no)
+                    new_no: .Some(new_no)
+                    text: strip_diff_prefix(dl.text, .Context)
+                })
+                old_no += 1u64
+                new_no += 1u64
+                prev_end_new = .Some(new_no)
+            }
+            .Del => {
+                out.push(UnifiedRow {
+                    kind: .Del
+                    old_no: .Some(old_no)
+                    new_no: .None
+                    text: strip_diff_prefix(dl.text, .Del)
+                })
+                old_no += 1u64
+            }
+            .Add => {
+                out.push(UnifiedRow {
+                    kind: .Add
+                    old_no: .None
+                    new_no: .Some(new_no)
+                    text: strip_diff_prefix(dl.text, .Add)
+                })
+                new_no += 1u64
+                prev_end_new = .Some(new_no)
+            }
+        }
+        i += 1u64
+    }
+    out
+}
+
+/// Builds side-by-side paired rows for the Split diff view, inserting
+/// `"⇕ N unmodified lines"` separators between non-adjacent hunks.
+pub fn build_split_rows(f: FileDiff) -> Vec<SplitRow> {
+    let out: Vec<SplitRow> = []
+    let old_no: u64 = 1u64
+    let new_no: u64 = 1u64
+    let prev_end_new: Option<u64> = .None
+
+    let dels: Vec<(u64, str)> = []
+    let adds: Vec<(u64, str)> = []
+
+    let i: u64 = 0u64
+    while i <= f.lines.len() {
+        let is_end = i == f.lines.len()
+        let kind: DiffLineKind = if is_end { .Header } else { f.lines[i].kind }
+        let flush = is_end || kind is .Header | .Hunk | .Context
+
+        if flush && (dels.len() > 0u64 || adds.len() > 0u64) {
+            let max_len = if dels.len() > adds.len() { dels.len() } else { adds.len() }
+            let k: u64 = 0u64
+            while k < max_len {
+                let has_d = k < dels.len()
+                let has_a = k < adds.len()
+                out.push(SplitRow {
+                    old_no: if has_d { .Some(dels[k].0) } else { .None }
+                    old_text: if has_d { dels[k].1.clone() } else { "" }
+                    old_kind: if has_d { .Del } else { .Context }
+                    new_no: if has_a { .Some(adds[k].0) } else { .None }
+                    new_text: if has_a { adds[k].1.clone() } else { "" }
+                    new_kind: if has_a { .Add } else { .Context }
+                })
+                k += 1u64
+            }
+            dels.clear()
+            adds.clear()
+        }
+
+        if is_end { break }
+        let dl = f.lines[i]
+        match dl.kind {
+            .Header => {}
+            .Hunk => {
+                if parse_hunk_header(dl.text) is .Some((os, ns)) {
+                    if prev_end_new is .Some(prev) {
+                        if ns > prev {
+                            out.push(SplitRow {
+                                is_separator: true
+                                sep_label: gap_text(ns - prev)
+                            })
+                        }
+                    }
+                    old_no = if os == 0u64 { 1u64 } else { os }
+                    new_no = if ns == 0u64 { 1u64 } else { ns }
+                    prev_end_new = .Some(new_no)
+                }
+            }
+            .Context => {
+                let txt = strip_diff_prefix(dl.text, .Context)
+                out.push(SplitRow {
+                    old_no: .Some(old_no)
+                    old_text: txt.clone()
+                    old_kind: .Context
+                    new_no: .Some(new_no)
+                    new_text: txt
+                    new_kind: .Context
+                })
+                old_no += 1u64
+                new_no += 1u64
+                prev_end_new = .Some(new_no)
+            }
+            .Del => {
+                dels.push((old_no, strip_diff_prefix(dl.text, .Del)))
+                old_no += 1u64
+            }
+            .Add => {
+                adds.push((new_no, strip_diff_prefix(dl.text, .Add)))
+                new_no += 1u64
+                prev_end_new = .Some(new_no)
+            }
+        }
+        i += 1u64
+    }
+    out
 }
 
 priv fn dj_str(v: std.json.Value, key: str) -> str {
@@ -183,9 +454,6 @@ priv fn extract_result_diff_text(result_json: str) -> str {
 }
 
 /// Extracts a `FileDiff` from Pi `edit` or `write` tool invocations.
-/// Prefers an explicit unified diff in `result_json` (`details.diff` or `diff`),
-/// otherwise synthesizes `-`/`+` lines from `edit` (`oldText`/`newText` or
-/// `old_string`/`new_string`) or `write` (`content`).
 pub fn extract_tool_diff(tool_name: str, args_json: str, result_json: str) -> Option<FileDiff> {
     if tool_name != "edit" && tool_name != "write" {
         return .None
@@ -196,8 +464,8 @@ pub fn extract_tool_diff(tool_name: str, args_json: str, result_json: str) -> Op
     let new_text = ""
     let content = ""
     if args_json != "" {
-        if (try { std.json.Value.parse(args_json)? } catch { _ => std.json.Value.Null }) is std.json.Value.Object { .. } {
-            let av = try { std.json.Value.parse(args_json)? } catch { _ => std.json.Value.Null }
+        let av = try { std.json.Value.parse(args_json)? } catch { _ => std.json.Value.Null }
+        if av is std.json.Value.Object { .. } {
             path = dj_str_any(av, "path", "file_path")
             old_text = dj_str_any(av, "oldText", "old_string")
             new_text = dj_str_any(av, "newText", "new_string")
@@ -211,7 +479,7 @@ pub fn extract_tool_diff(tool_name: str, args_json: str, result_json: str) -> Op
         if parsed.len() > 0u64 {
             let f = parsed[0u64]
             let final_path = if f.path != "" && f.path != "diff" { f.path.clone() } else if path != "" { path } else { tool_name.clone() }
-            return .Some(FileDiff { path: final_path, summary: f.summary.clone(), lines: f.lines.clone() })
+            return .Some(make_file_diff(final_path, f.status, f.lines.clone()))
         }
     }
 
@@ -220,11 +488,10 @@ pub fn extract_tool_diff(tool_name: str, args_json: str, result_json: str) -> Op
         let header_path = if path != "" { path.clone() } else { "edit" }
         lines.push(DiffLine { kind: .Header, text: "--- a/${header_path}" })
         lines.push(DiffLine { kind: .Header, text: "+++ b/${header_path}" })
-        lines.push(DiffLine { kind: .Hunk, text: "@@ edit @@" })
+        lines.push(DiffLine { kind: .Hunk, text: "@@ -1 +1 @@" })
         push_prefixed_lines(mut lines, .Del, "-", old_text)
         push_prefixed_lines(mut lines, .Add, "+", new_text)
-        let summary = summarize_lines(lines)
-        return .Some(FileDiff { path: header_path, summary, lines })
+        return .Some(make_file_diff(header_path, "M", lines))
     }
 
     if tool_name == "write" && (content != "" || path != "") {
@@ -232,10 +499,9 @@ pub fn extract_tool_diff(tool_name: str, args_json: str, result_json: str) -> Op
         let header_path = if path != "" { path.clone() } else { "write" }
         lines.push(DiffLine { kind: .Header, text: "--- /dev/null" })
         lines.push(DiffLine { kind: .Header, text: "+++ b/${header_path}" })
-        lines.push(DiffLine { kind: .Hunk, text: "@@ write @@" })
+        lines.push(DiffLine { kind: .Hunk, text: "@@ -0,0 +1 @@" })
         push_prefixed_lines(mut lines, .Add, "+", content)
-        let summary = summarize_lines(lines)
-        return .Some(FileDiff { path: header_path, summary, lines })
+        return .Some(make_file_diff(header_path, "A", lines))
     }
 
     .None

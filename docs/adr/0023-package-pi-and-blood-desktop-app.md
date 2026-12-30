@@ -172,6 +172,45 @@ OpenCode-inspired Rose Pine Dawn redesign:
   elevated Model/Thinking/Extension UI modals, and right-anchored slide-over
   Diff Review drawer with file filter tabs.
 
+## M6 OpenCode Desktop v2.6 (Rune) Parity
+
+After M5 stabilized live RPC and session persistence, M6 brought Pi Desktop's
+visual design, workspace layout, and keyboard navigation into parity with
+OpenCode Desktop v2.6 (Rune):
+
+- **Default theme & selectable Rose Pine (`theme.blood`).** Exact OpenCode
+  v2.6 Light/Dark tokens from `apps/desktop/assets/theme.json` are now the
+  default (`ThemePack.OpenCode`), with **Rose Pine Dawn/Main** retained as a
+  selectable alternate (`ThemePack.RosePine`) in Settings › Appearance alongside
+  `ColorScheme` (`System`/`Light`/`Dark`), zoom scale (`90%`/`100%`/`110%`/`125%`),
+  and OpenCode's 9 deterministic letter-avatar swatch pairs and typography scale.
+- **Global shell & session tabs (`views.blood`, `modals.blood`).** 40pt global
+  top bar with horizontal session tabs (avatar chip, UTF-8 safe truncated title,
+  Working/Blocked status dot, `×`, `+`), collapsible 248pt Home sidebar on
+  `bg_deep`, Search Sessions palette (`Ctrl+P`), and rounded-10 inset `bg_base`
+  workspace cards.
+- **Session header, Find bar, Markdown & tool panels (`views.blood`, `markdown.blood`).**
+  Session header with avatar, title, `…` overflow menu, and right-pane split
+  toggle; inline Find bar (`Ctrl+F`) with match count, prev/next navigation, and
+  2pt accent highlight bar; OpenCode `14/22.4` Markdown with bordered fenced code
+  blocks and `wl-copy` Copy buttons (`wl-clipboard` added to wrapper `PATH`);
+  `Checks`-style grouped tool panel (2+ tool calls), single-line compact rows
+  otherwise, and reply Copy button.
+- **Right tabbed Review pane (`diff.blood`, `review_pane.blood`).** Side-by-side
+  `± Files Changed N ×` card with filterable file tree, `A`/`M`/`D` status
+  chips, Split and Unified diff views with `FACE_TABULAR_MONO` line numbers, 2pt
+  colored gutter bars, tinted row backgrounds, and `⇕ N unmodified lines` hunk
+  separators.
+- **Floating composer & Settings (`views.blood`, `settings_view.blood`, `modals.blood`).**
+  Floating composer card with `/` built-in slash command popup and `@`
+  workspace-file mention popup (populated best-effort from `git ls-files`),
+  `provider / model`, thinking, and `Steer | Follow-up` chips, plus a `30×30`
+  `↑`/`■` action button. Full Settings screen (`Ctrl+,`) wires live color
+  scheme, theme pack, zoom, reduce motion (mapped to `WindowSpec.motion`),
+  timeline width (`Focused`/`Comfortable`/`Wide`), diff view mode, shortcuts
+  reference, and models/providers. Modal sizes follow OpenCode's `dialog.rs`
+  constants: Normal (`480×368`) and Large (`680×600`).
+
 ### Keyboard Shortcuts
 
 Blood maps Linux `Ctrl` to `ui.Mods { cmd: true }` (matching
@@ -179,12 +218,15 @@ Blood maps Linux `Ctrl` to `ui.Mods { cmd: true }` (matching
 
 | Shortcut | Action |
 |---|---|
-| `Enter` (composer focused) | Submit prompt (`.SubmitPrompt`) |
-| `Esc` | Dismiss topmost modal/drawer, else abort run (`.AbortRun`) |
+| `Enter` (composer focused) | Submit prompt or built-in slash command (`.SubmitPrompt`) |
+| `Esc` | Dismiss topmost modal/menu/find bar, else abort run (`.AbortRun`) |
 | `Ctrl+N` | New session (`.NewSession`) |
 | `Ctrl+K` | Toggle Model Picker (`.ToggleModelPicker`) |
 | `Ctrl+B` | Toggle sidebar (`.ToggleSidebar`) |
-| `Ctrl+,` | Toggle Dawn/Dark theme (`.ToggleTheme`) |
+| `Ctrl+F` | Open Find in session bar (`.OpenFindBar`) |
+| `Ctrl+P` | Open Search Sessions palette (`.OpenSearchSessions`) |
+| `Ctrl+D` | Toggle right Review pane (`.ToggleRightPane`) |
+| `Ctrl+,` | Open / toggle Settings (`.ToggleSettings`) |
 
 ### Verified Blood `v0.0.26` `pkg/ui` Limitations
 
@@ -199,6 +241,11 @@ Blood maps Linux `Ctrl` to `ui.Mods { cmd: true }` (matching
   (`scroll_to` exists only on `ui.VList` / `v.list`).
 - Linux Wayland IME (`text-input-v3`) and AT-SPI screen reader support remain
   unimplemented upstream.
+- An embedded Terminal PTY tab in the right pane is deferred because
+  `pkg/ui/terminal` pulls in `http`/`image`/`pty`/`vt`, C FFI
+  (`pty.c`/`kitty_transfer.c`), and raw `HostEvent` plumbing outside `Runner`.
+- `overlay: true, blocks_input: true` scrims intercept outer root `v.key(...)`
+  bindings, so every overlay modal declares its own `Escape` handler.
 
 ## Notes
 

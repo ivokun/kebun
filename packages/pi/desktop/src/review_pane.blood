@@ -1,0 +1,354 @@
+namespace pi_desktop
+
+priv fn code_line_color(line: str, kind: DiffLineKind, p: Palette) -> ui.Color {
+    if kind is .Add { return p.text }
+    if kind is .Del { return p.text }
+    let t = line.trim()
+    if t.starts_with("//") || t.starts_with("#") || t.starts_with("--") || t.starts_with("/*") {
+        return p.faint
+    }
+    if t.starts_with("import ") || t.starts_with("export ") || t.starts_with("pub ")
+        || t.starts_with("fn ") || t.starts_with("let ") || t.starts_with("const ")
+        || t.starts_with("struct ") || t.starts_with("enum ") || t.starts_with("return ") {
+        return p.accent
+    }
+    p.text
+}
+
+priv fn fmt_line_no(no: Option<u64>) -> str {
+    match no {
+        .Some(n) => "${n}"
+        .None => ""
+    }
+}
+
+priv fn status_chip_color(status: str, p: Palette) -> ui.Color {
+    if status == "A" {
+        p.success
+    } else if status == "D" {
+        p.danger
+    } else {
+        p.accent
+    }
+}
+
+/// Right-hand tabbed Review pane ("Files Changed N") matching OpenCode Desktop v2.6.
+pub fn draw_review_pane(s: AppState, p: Palette, zoom_pct: u64, mut v: ui.View<Msg>) {
+    let card_st = v.style(ui.Style {
+        bg: .Some(p.bg_base)
+        border: .Some(p.border_base)
+        border_w: 1.0
+        radius: 10.0
+        clip_children: true
+    })
+    let hairline_st = v.style(ui.Style { bg: .Some(p.border_muted) })
+    let tab_bar_st = v.style(ui.Style {
+        bg: .Some(p.bg_base)
+        pad: ui.Insets.xy(10.0, 0.0)
+    })
+    let tab_active_st = v.style(ui.Style {
+        bg: .Some(p.layer2)
+        radius: 6.0
+        pad: ui.Insets.xy(9.0, 5.0)
+    })
+    let tab_lbl_st = v.style(ui.Style {
+        color: .Some(p.text)
+        font: ui.Font { size_pt: scaled_pt(TYPO_UI_PT, zoom_pct), face: ui.FACE_MEDIUM }
+    })
+    let icon_btn = v.style(ui.Style {
+        hover_bg: .Some(p.hover)
+        pressed_bg: .Some(p.row_active)
+        color: .Some(p.muted)
+        radius: 6.0
+        pad: ui.Insets.xy(6.0, 4.0)
+        font: ui.Font { size_pt: 12.5 }
+    })
+    let icon_btn_active = v.style(ui.Style {
+        bg: .Some(p.row_active)
+        color: .Some(p.text)
+        radius: 6.0
+        pad: ui.Insets.xy(6.0, 4.0)
+        font: ui.Font { size_pt: 12.5 }
+    })
+    let close_x_st = v.style(ui.Style {
+        hover_bg: .Some(p.row_active)
+        color: .Some(p.faint)
+        radius: 4.0
+        pad: ui.Insets.xy(3.0, 1.0)
+        font: ui.Font { size_pt: 11.5 }
+    })
+    let filter_st = v.style(ui.Style {
+        bg: .Some(p.layer1)
+        border: .Some(p.border_base)
+        hover_border: .Some(p.border_strong)
+        border_w: 1.0
+        color: .Some(p.text)
+        radius: 6.0
+        pad: ui.Insets.xy(8.0, 5.0)
+        font: ui.Font { size_pt: scaled_pt(TYPO_UI_SMALL_PT, zoom_pct) }
+    })
+    let tree_hdr_st = v.style(ui.Style {
+        color: .Some(p.text)
+        font: ui.Font { size_pt: scaled_pt(12.5, zoom_pct), face: ui.FACE_MEDIUM }
+    })
+    let add_cnt_st = v.style(ui.Style {
+        color: .Some(p.success)
+        font: ui.Font { size_pt: scaled_pt(11.5, zoom_pct), face: ui.FACE_TABULAR_MONO }
+    })
+    let del_cnt_st = v.style(ui.Style {
+        color: .Some(p.danger)
+        font: ui.Font { size_pt: scaled_pt(11.5, zoom_pct), face: ui.FACE_TABULAR_MONO }
+    })
+    let file_row_st = v.style(ui.Style {
+        hover_bg: .Some(p.hover)
+        radius: 6.0
+        pad: ui.Insets.xy(8.0, 6.0)
+    })
+    let file_row_active_st = v.style(ui.Style {
+        bg: .Some(p.row_active)
+        radius: 6.0
+        pad: ui.Insets.xy(8.0, 6.0)
+    })
+    let file_name_st = v.style(ui.Style {
+        color: .Some(p.text)
+        font: ui.Font { size_pt: scaled_pt(12.5, zoom_pct), face: ui.FACE_REGULAR }
+    })
+    let file_dir_st = v.style(ui.Style {
+        color: .Some(p.faint)
+        font: ui.Font { size_pt: scaled_pt(11.0, zoom_pct), face: ui.FACE_REGULAR }
+    })
+    let toolbar_st = v.style(ui.Style {
+        bg: .Some(p.bg_base)
+        pad: ui.Insets.xy(10.0, 0.0)
+    })
+    let diff_hdr_st = v.style(ui.Style {
+        bg: .Some(p.layer1)
+        pad: ui.Insets.xy(12.0, 7.0)
+    })
+    let sep_st = v.style(ui.Style {
+        bg: .Some(p.layer1)
+        pad: ui.Insets.xy(12.0, 4.0)
+    })
+    let sep_txt_st = v.style(ui.Style {
+        color: .Some(p.faint)
+        font: ui.Font { size_pt: scaled_pt(11.5, zoom_pct), face: ui.FACE_REGULAR }
+    })
+    let ln_st = v.style(ui.Style {
+        color: .Some(p.faint)
+        font: ui.Font { size_pt: scaled_pt(11.5, zoom_pct), face: ui.FACE_TABULAR_MONO, line_height: scaled_pt(TYPO_CODE_LH, zoom_pct) }
+        pad: ui.Insets { left: 6.0, right: 6.0 }
+    })
+    let muted_st = v.style(ui.Style {
+        color: .Some(p.faint)
+        font: ui.Font { size_pt: scaled_pt(TYPO_UI_SMALL_PT, zoom_pct) }
+    })
+
+    let files = all_review_diffs(s)
+    let total_adds: u64 = 0u64
+    let total_dels: u64 = 0u64
+    let ti: u64 = 0u64
+    while ti < files.len() {
+        total_adds += files[ti].adds
+        total_dels += files[ti].dels
+        ti += 1u64
+    }
+
+    let selected_ix: u64 = 0u64
+    let found_sel = false
+    let fi: u64 = 0u64
+    while fi < files.len() {
+        if s.diff_selected_path != "" && files[fi].path == s.diff_selected_path {
+            selected_ix = fi
+            found_sel = true
+            break
+        }
+        fi += 1u64
+    }
+    let _ = found_sel
+
+    v.col("review-pane", ui.Box { w: .Fill, h: .Fill, style: card_st }) { mut v =>
+        // ── Top Tab Bar (40pt) ───────────────────────────────────────────
+        v.row("tab-bar", ui.Box { w: .Fill, h: .Fixed(40.0), justify: .SpaceBetween, align: .Center, style: tab_bar_st }) { mut v =>
+            v.row("tab", ui.Box { w: .Hug, gap: 6.0, align: .Center, style: tab_active_st }) { mut v =>
+                v.text("lbl", "± Files Changed ${files.len()}", tab_lbl_st)
+                v.button_styled("close", "×", close_x_st, .CloseRightPane)
+            }
+            v.button_styled("collapse", "◫", icon_btn, .CloseRightPane)
+        }
+        v.rect("tab-div", ui.Box { w: .Fill, h: .Fixed(1.0), style: hairline_st })
+
+        // ── Body: File Tree + Diff Viewer ────────────────────────────────
+        v.row("body", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            // Left File Tree (204pt)
+            v.col("file-tree", ui.Box { w: .Fixed(204.0), h: .Fill, gap: 8.0, pad: ui.Insets.all(10.0) }) { mut v =>
+                v.row("hdr", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
+                    v.text("lbl", "Git changes", tree_hdr_st)
+                    v.row("cnt", ui.Box { w: .Hug, gap: 4.0, align: .Center }) { mut v =>
+                        v.text("a", "+${total_adds}", add_cnt_st)
+                        v.text("d", "-${total_dels}", del_cnt_st)
+                    }
+                }
+                v.field("diff-filter", "Filter files", s.diff_filter, ui.FieldSpec { w: .Fill, h: .Fixed(28.0), style: filter_st }, |move t| .SetDiffFilter(move t))
+                v.scroll("diff-files", ui.Box { w: .Fill, h: .Fill, gap: 2.0 }) { mut v =>
+                    if files.len() == 0u64 {
+                        v.text("empty", if s.git_diff_status != "" { s.git_diff_status.clone() } else { "No changes" }, muted_st)
+                    } else {
+                        let i: u64 = 0u64
+                        while i < files.len() {
+                            let f = files[i]
+                            let is_act = i == selected_ix
+                            let chip_st = v.style(ui.Style {
+                                color: .Some(status_chip_color(f.status, p))
+                                font: ui.Font { size_pt: scaled_pt(11.0, zoom_pct), face: ui.FACE_SEMIBOLD }
+                            })
+                            v.row("df-${i}", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, gap: 6.0, style: if is_act { file_row_active_st } else { file_row_st } }) { mut v =>
+                                v.on_click(.SelectDiffFile(f.path.clone()))
+                                v.col("names", ui.Box { w: .Fill, gap: 1.0 }) { mut v =>
+                                    v.text("name", truncate_utf8(if f.file_name != "" { f.file_name.clone() } else { f.path.clone() }, 22u64), file_name_st)
+                                    if f.dir_path != "" {
+                                        v.text("dir", truncate_utf8(f.dir_path, 24u64), file_dir_st)
+                                    }
+                                }
+                                v.text("st", f.status, chip_st)
+                            }
+                            i += 1u64
+                        }
+                    }
+                }
+            }
+
+            v.rect("tree-div", ui.Box { w: .Fixed(1.0), h: .Fill, style: hairline_st })
+
+            // Right Diff Viewer
+            v.col("viewer", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                v.row("toolbar", ui.Box { w: .Fill, h: .Fixed(36.0), justify: .SpaceBetween, align: .Center, style: toolbar_st }) { mut v =>
+                    v.row("nav", ui.Box { w: .Hug, gap: 2.0, align: .Center }) { mut v =>
+                        v.button_styled("prev", "←", icon_btn, .DiffPrevFile)
+                        v.button_styled("next", "→", icon_btn, .DiffNextFile)
+                    }
+                    v.row("modes", ui.Box { w: .Hug, gap: 2.0, align: .Center }) { mut v =>
+                        v.button_styled("refresh", "↻", icon_btn, .RefreshGitDiff)
+                        v.button_styled("unified", "▭", if s.diff_view_mode == .Unified { icon_btn_active } else { icon_btn }, .SetDiffViewMode(.Unified))
+                        v.button_styled("split", "◫", if s.diff_view_mode == .Split { icon_btn_active } else { icon_btn }, .SetDiffViewMode(.Split))
+                    }
+                }
+                v.rect("tb-div", ui.Box { w: .Fill, h: .Fixed(1.0), style: hairline_st })
+
+                if files.len() == 0u64 {
+                    v.col("empty-diff", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, gap: 8.0 }) { mut v =>
+                        v.text("msg", if s.git_diff_status != "" { s.git_diff_status.clone() } else { "Working tree clean" }, muted_st)
+                        v.button_styled("refresh-btn", "↻ Refresh git diff", icon_btn, .RefreshGitDiff)
+                    }
+                } else {
+                    let f = files[selected_ix]
+                    let chip_st = v.style(ui.Style {
+                        color: .Some(status_chip_color(f.status, p))
+                        font: ui.Font { size_pt: scaled_pt(11.5, zoom_pct), face: ui.FACE_SEMIBOLD }
+                    })
+                    v.row("file-hdr", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, gap: 8.0, style: diff_hdr_st }) { mut v =>
+                        v.row("left", ui.Box { w: .Hug, gap: 7.0, align: .Center }) { mut v =>
+                            v.text("st", f.status, chip_st)
+                            v.text("name", if f.file_name != "" { f.file_name.clone() } else { f.path.clone() }, tree_hdr_st)
+                            if f.dir_path != "" {
+                                v.text("dir", f.dir_path, file_dir_st)
+                            }
+                        }
+                        v.row("right", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                            v.text("a", "+${f.adds}", add_cnt_st)
+                            v.text("d", "-${f.dels}", del_cnt_st)
+                        }
+                    }
+                    v.rect("fh-div", ui.Box { w: .Fill, h: .Fixed(1.0), style: hairline_st })
+
+                    v.scroll("diff-body", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                        if s.diff_view_mode == .Split {
+                            let srows = build_split_rows(f)
+                            let ri: u64 = 0u64
+                            while ri < srows.len() && ri < 250u64 {
+                                let sr = srows[ri]
+                                if sr.is_separator {
+                                    v.row("sr-${ri}", ui.Box { w: .Fill, style: sep_st }) { mut v =>
+                                        v.text("lbl", sr.sep_label, sep_txt_st)
+                                    }
+                                } else {
+                                    let old_bg = if sr.old_kind is .Del { p.diff_del_bg } else { p.bg_base }
+                                    let old_bar = if sr.old_kind is .Del { p.diff_del_bar } else { old_bg }
+                                    let new_bg = if sr.new_kind is .Add { p.diff_add_bg } else { p.bg_base }
+                                    let new_bar = if sr.new_kind is .Add { p.diff_add_bar } else { new_bg }
+                                    let old_cell_st = v.style(ui.Style { bg: .Some(old_bg) })
+                                    let new_cell_st = v.style(ui.Style { bg: .Some(new_bg) })
+                                    let old_bar_st = v.style(ui.Style { bg: .Some(old_bar) })
+                                    let new_bar_st = v.style(ui.Style { bg: .Some(new_bar) })
+                                    let old_txt_st = v.style(ui.Style {
+                                        color: .Some(code_line_color(sr.old_text, sr.old_kind, p))
+                                        font: ui.Font { size_pt: scaled_pt(TYPO_CODE_PT, zoom_pct), face: ui.FACE_MONO, line_height: scaled_pt(TYPO_CODE_LH, zoom_pct) }
+                                        pad: ui.Insets { left: 4.0, right: 6.0 }
+                                    })
+                                    let new_txt_st = v.style(ui.Style {
+                                        color: .Some(code_line_color(sr.new_text, sr.new_kind, p))
+                                        font: ui.Font { size_pt: scaled_pt(TYPO_CODE_PT, zoom_pct), face: ui.FACE_MONO, line_height: scaled_pt(TYPO_CODE_LH, zoom_pct) }
+                                        pad: ui.Insets { left: 4.0, right: 6.0 }
+                                    })
+                                    v.row("sr-${ri}", ui.Box { w: .Fill }) { mut v =>
+                                        v.row("old", ui.Box { w: .Fill, style: old_cell_st }) { mut v =>
+                                            v.rect("bar", ui.Box { w: .Fixed(2.0), h: .Fill, style: old_bar_st })
+                                            v.text("ln", fmt_line_no(sr.old_no), ln_st)
+                                            v.text("tx", sr.old_text, old_txt_st)
+                                        }
+                                        v.rect("mid", ui.Box { w: .Fixed(1.0), h: .Fill, style: hairline_st })
+                                        v.row("new", ui.Box { w: .Fill, style: new_cell_st }) { mut v =>
+                                            v.rect("bar", ui.Box { w: .Fixed(2.0), h: .Fill, style: new_bar_st })
+                                            v.text("ln", fmt_line_no(sr.new_no), ln_st)
+                                            v.text("tx", sr.new_text, new_txt_st)
+                                        }
+                                    }
+                                }
+                                ri += 1u64
+                            }
+                        } else {
+                            let urows = build_unified_rows(f)
+                            let ri: u64 = 0u64
+                            while ri < urows.len() && ri < 300u64 {
+                                let ur = urows[ri]
+                                if ur.gap_label != "" {
+                                    v.row("ur-${ri}", ui.Box { w: .Fill, style: sep_st }) { mut v =>
+                                        v.text("lbl", ur.gap_label, sep_txt_st)
+                                    }
+                                } else {
+                                    let row_bg = if ur.kind is .Add {
+                                        p.diff_add_bg
+                                    } else if ur.kind is .Del {
+                                        p.diff_del_bg
+                                    } else {
+                                        p.bg_base
+                                    }
+                                    let bar_col = if ur.kind is .Add {
+                                        p.diff_add_bar
+                                    } else if ur.kind is .Del {
+                                        p.diff_del_bar
+                                    } else {
+                                        row_bg
+                                    }
+                                    let row_st = v.style(ui.Style { bg: .Some(row_bg) })
+                                    let bar_st = v.style(ui.Style { bg: .Some(bar_col) })
+                                    let tx_st = v.style(ui.Style {
+                                        color: .Some(code_line_color(ur.text, ur.kind, p))
+                                        font: ui.Font { size_pt: scaled_pt(TYPO_CODE_PT, zoom_pct), face: ui.FACE_MONO, line_height: scaled_pt(TYPO_CODE_LH, zoom_pct) }
+                                        pad: ui.Insets { left: 6.0, right: 8.0 }
+                                    })
+                                    v.row("ur-${ri}", ui.Box { w: .Fill, style: row_st }) { mut v =>
+                                        v.rect("bar", ui.Box { w: .Fixed(2.0), h: .Fill, style: bar_st })
+                                        v.text("oln", fmt_line_no(ur.old_no), ln_st)
+                                        v.text("nln", fmt_line_no(ur.new_no), ln_st)
+                                        v.text("tx", ur.text, tx_st)
+                                    }
+                                }
+                                ri += 1u64
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

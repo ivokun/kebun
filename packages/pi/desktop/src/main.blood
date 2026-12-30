@@ -47,14 +47,18 @@ priv fn parse_cli() -> CliConfig needs { std.sys.Env } {
 
 priv fn shell_decl(s: AppState, mut sh: ui.app.Shell<ui.app.Main, Msg>) {
     let title = if s.window_title != "" { s.window_title.clone() } else { "Pi Desktop" }
-    match s.theme {
-        .Dawn => sh.window_with(ui.app.MAIN, title, ui.app.WindowSpec {
-            kind: .Standard { initial_size: ui.Size.new(1200.0, 800.0) }
-            theme: .Light
-        })
-        .Dark => sh.window_with(ui.app.MAIN, title, ui.app.WindowSpec {
-            kind: .Standard { initial_size: ui.Size.new(1200.0, 800.0) }
+    let motion: ui.MotionPref = if s.reduce_motion { .Reduced } else { .Full }
+    if is_dark(s.color_scheme) {
+        sh.window_with(ui.app.MAIN, title, ui.app.WindowSpec {
+            kind: .Standard { initial_size: ui.Size.new(1280.0, 820.0) }
             theme: .Dark
+            motion
+        })
+    } else {
+        sh.window_with(ui.app.MAIN, title, ui.app.WindowSpec {
+            kind: .Standard { initial_size: ui.Size.new(1280.0, 820.0) }
+            theme: .Light
+            motion
         })
     }
     sh.every("rpc", std.time.millis(16), .PollRpc)
@@ -104,6 +108,97 @@ priv fn build_pi_args(cfg: CliConfig, active_session_file: str) -> Vec<str> {
     pi_args
 }
 
+priv fn copy_to_clipboard(text: str) -> bool needs { std.sys.Process } {
+    let cmd = std.sys.Command {
+        program: "wl-copy"
+        args: []
+        cwd: "."
+        stdout: .Null
+        stderr: .Null
+        timeout_ns: 2_000_000_000u64
+    }
+    let child_opt: Option<std.sys.IoChild> = try {
+        .Some(std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped())?)
+    } catch {
+        _ => .None
+    }
+    let child = match child_opt {
+        .Some(c) => c
+        .None => return false
+    }
+    let wrote = try {
+        child.write_all(text)?
+        true
+    } catch {
+        _ => false
+    }
+    child.close_stdin()
+    let waited = try {
+        child.wait_within(1_000_000_000u64)?
+    } catch {
+        _ => .None
+    }
+    match waited {
+        .Some(_) => {
+            let _ = try {
+                let _ = child.close_exit()?
+                ()
+            } catch {
+                _ => ()
+            }
+        }
+        .None => child.abort()
+    }
+    wrote
+}
+
+priv fn list_workspace_files(cwd: str) -> Vec<str> needs { std.sys.Process, std.sys.Fs } {
+    let cmd = std.sys.Command {
+        program: "git"
+        args: ["ls-files"]
+        cwd: cwd.clone()
+        stdout: .Capture
+        stderr: .Capture
+        timeout_ns: 3_000_000_000u64
+    }
+    let raw = try {
+        let out = std.sys.Process.run(cmd)?
+        out.stdout
+    } catch {
+        _ => ""
+    }
+    if raw != "" {
+        let files: Vec<str> = []
+        let start: u64 = 0u64
+        let i: u64 = 0u64
+        while i < raw.len() && files.len() < 300u64 {
+            if raw.byte(i) == 0x0Au8 {
+                let end = i
+                if end > start && raw.byte(end - 1u64) == 0x0Du8 { end -= 1u64 }
+                if end > start { files.push(raw[start..end].clone()) }
+                start = i + 1u64
+            }
+            i += 1u64
+        }
+        if start < raw.len() && files.len() < 300u64 {
+            files.push(raw[start..raw.len()].clone())
+        }
+        if files.len() > 0u64 { return files }
+    }
+    let entries = try {
+        std.sys.Fs.list(cwd)?
+    } catch {
+        _ => return []
+    }
+    let fallback: Vec<str> = []
+    let j: u64 = 0u64
+    while j < entries.len() && fallback.len() < 300u64 {
+        fallback.push(entries[j].name.clone())
+        j += 1u64
+    }
+    fallback
+}
+
 pub fn main() -> u8 {
     provide {
         ui.WindowHost,
@@ -117,6 +212,7 @@ pub fn main() -> u8 {
         let home = std.sys.Env.var("HOME") ?? ""
         let sessions = discover_sessions(home)
         let state = AppState.new(cfg.cwd.clone(), sessions)
+        state.workspace_files = list_workspace_files(cfg.cwd)
         let pi_args = build_pi_args(cfg, "")
 
         let client = RpcClient.new()
@@ -154,6 +250,13 @@ pub fn main() -> u8 {
                     if s.needs_git_diff_refresh {
                         let (raw, err) = run_git_diff(s.cwd)
                         apply_git_diff(mut s, raw, err)
+                    }
+                    if s.pending_copy_text is .Some(clip_text) {
+                        let copied = copy_to_clipboard(clip_text)
+                        s.pending_copy_text = .None
+                        if copied {
+                            push_toast(mut s, "Copied to clipboard", "info")
+                        }
                     }
                     if s.needs_restart_pi {
                         s.needs_restart_pi = false

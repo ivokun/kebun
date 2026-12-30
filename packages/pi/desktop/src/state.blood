@@ -1,5 +1,54 @@
 namespace pi_desktop
 
+/// Active section inside the Settings screen.
+@derive(Copy, Eq, Show)
+pub enum SettingsTab {
+    Preferences
+    Appearance
+    Shortcuts
+    Models
+}
+
+/// Top-level workspace view shown inside the rounded main surface.
+@derive(Copy, Eq, Show)
+pub enum ActiveView {
+    Session
+    Home
+    Settings
+}
+
+/// Timeline reading-column width preset matching OpenCode Appearance settings.
+@derive(Copy, Eq, Show)
+pub enum TimelineWidth {
+    Focused
+    Comfortable
+    Wide
+}
+
+/// Diff rendering mode used by the Diff Review pane/drawer.
+@derive(Copy, Eq, Show)
+pub enum DiffViewMode {
+    Split
+    Unified
+}
+
+/// Live activity dot state displayed on session tabs and sidebar rows.
+@derive(Copy, Eq, Show)
+pub enum TabStatus {
+    Idle
+    Working
+    Blocked
+}
+
+/// Open session tab in the global top bar strip.
+pub struct SessionTab {
+    pub id: str
+    pub path: str
+    pub title: str
+    pub project: str
+    pub status: TabStatus = .Idle
+}
+
 /// Connection lifecycle for the managed `pi --mode rpc` subprocess.
 @derive(Copy, Eq, Show)
 pub enum ConnStatus {
@@ -62,7 +111,27 @@ pub enum ChatItem {
 pub struct AppState {
     pub cwd: str
     pub window_title: str = "Pi Desktop"
+    pub active_view: ActiveView = .Session
+    pub settings_tab: SettingsTab = .Appearance
+    pub settings_search: str = ""
+    pub workspace_files: Vec<str> = []
+    pub theme_pack: ThemePack = .OpenCode
+    pub color_scheme: ColorScheme = .System
     pub theme: ThemeMode = .Dawn
+    pub zoom_pct: u64 = 100u64
+    pub reduce_motion: bool = false
+    pub timeline_width: TimelineWidth = .Comfortable
+    pub diff_view_mode: DiffViewMode = .Split
+    pub open_tabs: Vec<SessionTab> = []
+    pub active_tab_ix: u64 = 0u64
+    pub search_sessions_open: bool = false
+    pub session_search_query: str = ""
+    pub right_pane_open: bool = false
+    pub session_menu_open: bool = false
+    pub find_bar_open: bool = false
+    pub find_query: str = ""
+    pub find_active_ix: u64 = 0u64
+    pub pending_copy_text: Option<str> = .None
     pub conn_status: ConnStatus = .Connecting
     pub status_detail: str = "Starting Pi…"
     pub session: SessionState = SessionState {
@@ -107,6 +176,7 @@ pub struct AppState {
     pub thinking_picker_open: bool = false
     pub diff_open: bool = false
     pub diff_selected_path: str = ""
+    pub diff_filter: str = ""
     pub session_diffs: Vec<FileDiff> = []
     pub workspace_diffs: Vec<FileDiff> = []
     pub git_diff_status: str = ""
@@ -126,8 +196,36 @@ pub enum Msg {
     RestartPi
     NewSession
     SwitchSession(str)
+    SetActiveView(ActiveView)
+    ToggleSettings
+    SetSettingsTab(SettingsTab)
+    SetSettingsSearch(str)
+    ApplySlashCommand(str)
+    InsertMention(str)
+    OpenSlashTrigger
+    SelectTab(u64)
+    CloseTab(u64)
+    OpenSearchSessions
+    CloseSearchSessions
+    SetSessionSearchQuery(str)
+    ToggleRightPane
+    CloseRightPane
+    ToggleSessionMenu
+    CloseSessionMenu
+    OpenFindBar
+    CloseFindBar
+    SetFindQuery(str)
+    FindNext
+    FindPrev
+    CopyText(str)
     ToggleSidebar
     ToggleTheme
+    SetThemePack(ThemePack)
+    SetColorScheme(ColorScheme)
+    SetZoomPct(u64)
+    SetTimelineWidth(TimelineWidth)
+    SetDiffViewMode(DiffViewMode)
+    ToggleReduceMotion
     ToggleThinking(u64)
     ToggleTool(u64, u64)
     ToggleStreamingBehavior
@@ -145,6 +243,9 @@ pub enum Msg {
     ToggleDiff
     CloseDiff
     SelectDiffFile(str)
+    SetDiffFilter(str)
+    DiffPrevFile
+    DiffNextFile
     RefreshGitDiff
     RequestCompact
     ExtConfirm(bool)
@@ -158,9 +259,249 @@ pub enum Msg {
 }
 
 pub fn AppState.new(cwd: str, sessions: Vec<SessionEntry>) -> AppState {
-    AppState {
+    let s = AppState {
         cwd: cwd.clone()
         discovered_sessions: sessions.clone()
+    }
+    sync_active_tab(mut s)
+    s
+}
+
+/// Returns the current reading-column max width (pt) for `timeline_width`.
+pub fn timeline_max_w(w: TimelineWidth) -> f32 {
+    match w {
+        .Focused => 696.0
+        .Comfortable => 800.0
+        .Wide => 1040.0
+    }
+}
+
+/// Safely truncates `s` to at most `max_bytes` on a UTF-8 character boundary.
+pub fn truncate_utf8(s: str, max_bytes: u64) -> str {
+    if s.len() <= max_bytes { return s.clone() }
+    let cut = std.text.floor_char_boundary(s, max_bytes)
+    let out = s[0u64..cut].clone()
+    out.push("…")
+    out
+}
+
+/// Returns true when a chat transcript item matches the active Find query.
+pub fn message_matches_find(item: ChatItem, query: str) -> bool {
+    let q = query.trim().lower()
+    if q == "" { return false }
+    match item {
+        .User { text } => text.lower().contains(q)
+        .Assistant { data } => {
+            if data.text.lower().contains(q) || data.thinking.lower().contains(q) {
+                return true
+            }
+            let i: u64 = 0u64
+            while i < data.tool_calls.len() {
+                let tc = data.tool_calls[i]
+                if tc.name.lower().contains(q) || tc.args_json.lower().contains(q) || tc.result_json.lower().contains(q) {
+                    return true
+                }
+                i += 1u64
+            }
+            false
+        }
+        .Bash { command, output, .. } => command.lower().contains(q) || output.lower().contains(q)
+        .Notice { text } => text.lower().contains(q)
+    }
+}
+
+/// Counts transcript items matching `s.find_query`.
+pub fn count_find_matches(s: AppState) -> u64 {
+    let q = s.find_query.trim()
+    if q == "" { return 0u64 }
+    let count: u64 = 0u64
+    let i: u64 = 0u64
+    while i < s.messages.len() {
+        if message_matches_find(s.messages[i], q) {
+            count += 1u64
+        }
+        i += 1u64
+    }
+    count
+}
+
+/// Appends a bounded dismissible toast notification.
+pub fn push_toast(mut s: AppState, message: str, notify_type: str) {
+    s.next_toast_id += 1u64
+    s.toasts.push(ToastItem { id: s.next_toast_id, message: message.clone(), notify_type: notify_type.clone() })
+    while s.toasts.len() > 5u64 {
+        let _ = try {
+            let _ = s.toasts.remove(0u64)?
+            ()
+        } catch {
+            _ => ()
+        }
+    }
+}
+
+/// Merges `session_diffs` and `workspace_diffs` (deduplicated by path,
+/// preferring workspace diff when both exist) and filters by `s.diff_filter`.
+pub fn all_review_diffs(s: AppState) -> Vec<FileDiff> {
+    let q = s.diff_filter.trim().lower()
+    let out: Vec<FileDiff> = []
+    let wi: u64 = 0u64
+    while wi < s.workspace_diffs.len() {
+        let f = s.workspace_diffs[wi]
+        if q == "" || f.path.lower().contains(q) {
+            out.push(f.clone())
+        }
+        wi += 1u64
+    }
+    let si: u64 = 0u64
+    while si < s.session_diffs.len() {
+        let f = s.session_diffs[si]
+        let seen = false
+        let j: u64 = 0u64
+        while j < out.len() {
+            if out[j].path == f.path {
+                seen = true
+                break
+            }
+            j += 1u64
+        }
+        if !seen && (q == "" || f.path.lower().contains(q)) {
+            out.push(f.clone())
+        }
+        si += 1u64
+    }
+    out
+}
+
+/// Returns matching built-in `/` slash commands while typing a single leading command token.
+pub fn matching_slash_commands(composer_text: str) -> Vec<(str, str)> {
+    let t = composer_text.trim()
+    if !t.starts_with("/") || t.contains(" ") || t.contains("\n") {
+        return []
+    }
+    let q = t.lower()
+    let all: Vec<(str, str)> = [
+        ("/new", "Start a new session"),
+        ("/compact", "Compact conversation context"),
+        ("/diff", "Toggle Review / Files Changed pane"),
+        ("/model", "Open model picker"),
+        ("/thinking", "Open thinking level picker"),
+        ("/find", "Find in current session"),
+        ("/settings", "Open Settings"),
+        ("/restart", "Restart Pi RPC process"),
+    ]
+    let out: Vec<(str, str)> = []
+    let i: u64 = 0u64
+    while i < all.len() {
+        if all[i].0.starts_with(q) {
+            out.push((all[i].0.clone(), all[i].1.clone()))
+        }
+        i += 1u64
+    }
+    out
+}
+
+priv fn is_ws_byte(b: u8) -> bool {
+    b == 0x20u8 || b == 0x09u8 || b == 0x0Au8 || b == 0x0Du8
+}
+
+/// Returns the trailing `@<query>` token when active in `composer_text`.
+pub fn active_mention_query(composer_text: str) -> Option<str> {
+    if composer_text == "" { return .None }
+    let i = composer_text.len()
+    while i > 0u64 && !is_ws_byte(composer_text.byte(i - 1u64)) {
+        i -= 1u64
+    }
+    let tok = composer_text[i..composer_text.len()]
+    if tok.starts_with("@") {
+        return .Some(tok[1u64..tok.len()].clone())
+    }
+    .None
+}
+
+/// Returns up to 8 workspace files matching `query` case-insensitively.
+pub fn matching_workspace_files(files: Vec<str>, query: str) -> Vec<str> {
+    let q = query.trim().lower()
+    let out: Vec<str> = []
+    let i: u64 = 0u64
+    while i < files.len() && out.len() < 8u64 {
+        if q == "" || files[i].lower().contains(q) {
+            out.push(files[i].clone())
+        }
+        i += 1u64
+    }
+    out
+}
+
+priv fn apply_slash_command(mut s: AppState, cmd: str) -> Vec<RpcCommand> {
+    let c = cmd.trim().lower()
+    s.composer_text = ""
+    match c {
+        "/new" => reduce(mut s, .NewSession)
+        "/compact" => reduce(mut s, .RequestCompact)
+        "/diff" => reduce(mut s, .ToggleRightPane)
+        "/model" => reduce(mut s, .OpenModelPicker)
+        "/thinking" => reduce(mut s, .OpenThinkingPicker)
+        "/find" => reduce(mut s, .OpenFindBar)
+        "/settings" => reduce(mut s, .SetActiveView(.Settings))
+        "/restart" => reduce(mut s, .RestartPi)
+        _ => []
+    }
+}
+
+/// Returns whether a saved session matches the Search Sessions filter query.
+pub fn session_matches_search(ent: SessionEntry, query: str) -> bool {
+    let q = query.trim().lower()
+    if q == "" { return true }
+    ent.title.lower().contains(q)
+        || ent.project.lower().contains(q)
+        || ent.cwd.lower().contains(q)
+        || ent.id.lower().contains(q)
+}
+
+/// Keeps `open_tabs` and `active_tab_ix` synchronized with the active session.
+pub fn sync_active_tab(mut s: AppState) {
+    let title = active_session_title(s)
+    let project = active_project_name(s)
+    let status: TabStatus = if s.pending_dialogs.len() > 0u64 {
+        .Blocked
+    } else if s.session.is_streaming || s.compacting {
+        .Working
+    } else {
+        .Idle
+    }
+    let id = s.session.session_id.clone()
+    let path = s.session.session_file.clone()
+
+    let found_ix: Option<u64> = .None
+    let i: u64 = 0u64
+    while i < s.open_tabs.len() {
+        let t = s.open_tabs[i]
+        let same_path = path != "" && t.path == path
+        let same_id = id != "" && t.id == id
+        if same_path || same_id {
+            found_ix = .Some(i)
+            break
+        }
+        i += 1u64
+    }
+
+    match found_ix {
+        .Some(ix) => {
+            s.open_tabs[ix] = SessionTab { id, path, title, project, status }
+            s.active_tab_ix = ix
+        }
+        .None => {
+            if s.open_tabs.len() > 0u64 && s.active_tab_ix < s.open_tabs.len() {
+                let cur = s.open_tabs[s.active_tab_ix]
+                let is_placeholder = cur.path == "" && cur.id == ""
+                if is_placeholder || (path == "" && id == "") {
+                    s.open_tabs[s.active_tab_ix] = SessionTab { id, path, title, project, status }
+                    return
+                }
+            }
+            s.open_tabs.push(SessionTab { id, path, title, project, status })
+            s.active_tab_ix = s.open_tabs.len() - 1u64
+        }
     }
 }
 
@@ -605,6 +946,7 @@ priv fn submit_prompt_text(mut s: AppState, raw: str) -> Vec<RpcCommand> {
     s.messages.push(.User { text: trimmed.clone() })
     s.composer_text = ""
     s.banner_error = ""
+    sync_active_tab(mut s)
     let id = alloc_req_id(mut s)
     let behavior: Option<StreamingBehavior> = if s.session.is_streaming {
         .Some(s.streaming_behavior)
@@ -622,8 +964,38 @@ pub fn reduce(mut s: AppState, move msg: Msg) -> Vec<RpcCommand> {
             []
         }
         .SubmitPrompt => {
+            let trimmed = s.composer_text.trim().lower()
+            if trimmed == "/new" || trimmed == "/compact" || trimmed == "/diff"
+                || trimmed == "/model" || trimmed == "/thinking" || trimmed == "/find"
+                || trimmed == "/settings" || trimmed == "/restart" {
+                return apply_slash_command(mut s, trimmed)
+            }
             let text = s.composer_text.clone()
             submit_prompt_text(mut s, text)
+        }
+        .ApplySlashCommand(cmd) => {
+            apply_slash_command(mut s, cmd)
+        }
+        .InsertMention(path) => {
+            let cur = s.composer_text.clone()
+            let i = cur.len()
+            while i > 0u64 && !is_ws_byte(cur.byte(i - 1u64)) {
+                i -= 1u64
+            }
+            let next = cur[0u64..i].clone()
+            next.push("@")
+            next.push(path)
+            next.push(" ")
+            s.composer_text = next
+            []
+        }
+        .OpenSlashTrigger => {
+            if s.composer_text.trim() == "/" {
+                s.composer_text = ""
+            } else {
+                s.composer_text = "/"
+            }
+            []
         }
         .SendStarterPrompt(text) => {
             submit_prompt_text(mut s, text)
@@ -647,6 +1019,15 @@ pub fn reduce(mut s: AppState, move msg: Msg) -> Vec<RpcCommand> {
             s.banner_error = ""
             s.retry_banner = ""
             s.session_diffs = []
+            s.active_view = .Session
+            s.open_tabs.push(SessionTab {
+                id: ""
+                path: ""
+                title: "New session"
+                project: active_project_name(s)
+                status: .Idle
+            })
+            s.active_tab_ix = s.open_tabs.len() - 1u64
             let id = alloc_req_id(mut s)
             [.NewSession { id, parent_session: .None }]
         }
@@ -654,18 +1035,211 @@ pub fn reduce(mut s: AppState, move msg: Msg) -> Vec<RpcCommand> {
             s.banner_error = ""
             s.retry_banner = ""
             s.session_diffs = []
+            s.active_view = .Session
+            s.search_sessions_open = false
+            // Focus existing tab for `path` if already open.
+            let ti: u64 = 0u64
+            let matched = false
+            while ti < s.open_tabs.len() {
+                if s.open_tabs[ti].path == path {
+                    s.active_tab_ix = ti
+                    matched = true
+                    break
+                }
+                ti += 1u64
+            }
+            if !matched {
+                let title = "Session"
+                let proj = active_project_name(s)
+                let sid = ""
+                let si: u64 = 0u64
+                while si < s.discovered_sessions.len() {
+                    if s.discovered_sessions[si].path == path {
+                        title = s.discovered_sessions[si].title.clone()
+                        if s.discovered_sessions[si].project != "" {
+                            proj = s.discovered_sessions[si].project.clone()
+                        }
+                        sid = s.discovered_sessions[si].id.clone()
+                        break
+                    }
+                    si += 1u64
+                }
+                s.open_tabs.push(SessionTab { id: sid, path: path.clone(), title, project: proj, status: .Idle })
+                s.active_tab_ix = s.open_tabs.len() - 1u64
+            }
             let id = alloc_req_id(mut s)
             [.SwitchSession { id, session_path: path }]
+        }
+        .SetActiveView(view) => {
+            s.active_view = view
+            []
+        }
+        .ToggleSettings => {
+            s.active_view = if s.active_view == .Settings { .Session } else { .Settings }
+            []
+        }
+        .SetSettingsTab(tab) => {
+            s.settings_tab = tab
+            []
+        }
+        .SetSettingsSearch(q) => {
+            s.settings_search = q
+            []
+        }
+        .SelectTab(ix) => {
+            if ix >= s.open_tabs.len() { return [] }
+            s.active_tab_ix = ix
+            s.active_view = .Session
+            let target_path = s.open_tabs[ix].path.clone()
+            if target_path != "" && target_path != s.session.session_file {
+                let id = alloc_req_id(mut s)
+                return [.SwitchSession { id, session_path: target_path }]
+            }
+            []
+        }
+        .CloseTab(ix) => {
+            if ix >= s.open_tabs.len() { return [] }
+            let _ = try {
+                let _ = s.open_tabs.remove(ix)?
+                ()
+            } catch {
+                _ => ()
+            }
+            if s.open_tabs.len() == 0u64 {
+                s.active_tab_ix = 0u64
+                s.messages = []
+                s.session_diffs = []
+                s.open_tabs.push(SessionTab {
+                    id: ""
+                    path: ""
+                    title: "New session"
+                    project: active_project_name(s)
+                    status: .Idle
+                })
+                let id = alloc_req_id(mut s)
+                return [.NewSession { id, parent_session: .None }]
+            }
+            let next_ix = if ix > 0u64 { ix - 1u64 } else { 0u64 }
+            if next_ix >= s.open_tabs.len() {
+                next_ix = s.open_tabs.len() - 1u64
+            }
+            s.active_tab_ix = next_ix
+            let target_path = s.open_tabs[next_ix].path.clone()
+            if target_path != "" && target_path != s.session.session_file {
+                let id = alloc_req_id(mut s)
+                return [.SwitchSession { id, session_path: target_path }]
+            }
+            []
+        }
+        .OpenSearchSessions => {
+            s.search_sessions_open = true
+            s.session_search_query = ""
+            []
+        }
+        .CloseSearchSessions => {
+            s.search_sessions_open = false
+            []
+        }
+        .SetSessionSearchQuery(q) => {
+            s.session_search_query = q
+            []
+        }
+        .ToggleRightPane => {
+            s.right_pane_open = !s.right_pane_open
+            s.diff_open = false
+            if s.right_pane_open && s.workspace_diffs.len() == 0u64 && s.git_diff_status == "" {
+                s.needs_git_diff_refresh = true
+            }
+            []
+        }
+        .CloseRightPane => {
+            s.right_pane_open = false
+            s.diff_open = false
+            []
+        }
+        .ToggleSessionMenu => {
+            s.session_menu_open = !s.session_menu_open
+            []
+        }
+        .CloseSessionMenu => {
+            s.session_menu_open = false
+            []
+        }
+        .OpenFindBar => {
+            s.find_bar_open = true
+            s.session_menu_open = false
+            []
+        }
+        .CloseFindBar => {
+            s.find_bar_open = false
+            s.find_query = ""
+            s.find_active_ix = 0u64
+            []
+        }
+        .SetFindQuery(q) => {
+            s.find_query = q
+            s.find_active_ix = 0u64
+            []
+        }
+        .FindNext => {
+            let total = count_find_matches(s)
+            if total > 0u64 {
+                s.find_active_ix = (s.find_active_ix + 1u64) % total
+            }
+            []
+        }
+        .FindPrev => {
+            let total = count_find_matches(s)
+            if total > 0u64 {
+                s.find_active_ix = if s.find_active_ix == 0u64 { total - 1u64 } else { s.find_active_ix - 1u64 }
+            }
+            []
+        }
+        .CopyText(text) => {
+            if text != "" {
+                s.pending_copy_text = .Some(text)
+            }
+            []
         }
         .ToggleSidebar => {
             s.sidebar_open = !s.sidebar_open
             []
         }
         .ToggleTheme => {
-            s.theme = match s.theme {
-                .Dawn => .Dark
-                .Dark => .Dawn
+            if is_dark(s.color_scheme) {
+                s.color_scheme = .Light
+                s.theme = .Dawn
+            } else {
+                s.color_scheme = .Dark
+                s.theme = .Dark
             }
+            []
+        }
+        .SetThemePack(pack) => {
+            s.theme_pack = pack
+            []
+        }
+        .SetColorScheme(scheme) => {
+            s.color_scheme = scheme
+            s.theme = if is_dark(scheme) { .Dark } else { .Dawn }
+            []
+        }
+        .SetZoomPct(pct) => {
+            if pct == 90u64 || pct == 100u64 || pct == 110u64 || pct == 125u64 {
+                s.zoom_pct = pct
+            }
+            []
+        }
+        .SetTimelineWidth(w) => {
+            s.timeline_width = w
+            []
+        }
+        .SetDiffViewMode(mode) => {
+            s.diff_view_mode = mode
+            []
+        }
+        .ToggleReduceMotion => {
+            s.reduce_motion = !s.reduce_motion
             []
         }
         .ToggleThinking(msg_ix) => {
@@ -778,18 +1352,58 @@ pub fn reduce(mut s: AppState, move msg: Msg) -> Vec<RpcCommand> {
             [.SetThinkingLevel { id, level }]
         }
         .ToggleDiff => {
-            s.diff_open = !s.diff_open
-            if s.diff_open && s.workspace_diffs.len() == 0u64 && s.git_diff_status == "" {
+            s.right_pane_open = !s.right_pane_open
+            s.diff_open = false
+            if s.right_pane_open && s.workspace_diffs.len() == 0u64 && s.git_diff_status == "" {
                 s.needs_git_diff_refresh = true
             }
             []
         }
         .CloseDiff => {
+            s.right_pane_open = false
             s.diff_open = false
             []
         }
         .SelectDiffFile(path) => {
             s.diff_selected_path = path
+            []
+        }
+        .SetDiffFilter(q) => {
+            s.diff_filter = q
+            []
+        }
+        .DiffPrevFile => {
+            let files = all_review_diffs(s)
+            if files.len() > 0u64 {
+                let cur: u64 = 0u64
+                let i: u64 = 0u64
+                while i < files.len() {
+                    if files[i].path == s.diff_selected_path {
+                        cur = i
+                        break
+                    }
+                    i += 1u64
+                }
+                let prev = if cur == 0u64 { files.len() - 1u64 } else { cur - 1u64 }
+                s.diff_selected_path = files[prev].path.clone()
+            }
+            []
+        }
+        .DiffNextFile => {
+            let files = all_review_diffs(s)
+            if files.len() > 0u64 {
+                let cur: u64 = 0u64
+                let i: u64 = 0u64
+                while i < files.len() {
+                    if files[i].path == s.diff_selected_path {
+                        cur = i
+                        break
+                    }
+                    i += 1u64
+                }
+                let next = (cur + 1u64) % files.len()
+                s.diff_selected_path = files[next].path.clone()
+            }
             []
         }
         .RefreshGitDiff => {
@@ -867,6 +1481,7 @@ priv fn apply_response(
                 s.conn_status = .Connected
                 s.status_detail = "Connected"
                 s.compacting = s.session.is_compacting
+                sync_active_tab(mut s)
             }
             []
         }
@@ -972,6 +1587,7 @@ priv fn apply_response(
             s.banner_error = ""
             s.retry_banner = ""
             s.needs_session_refresh = true
+            sync_active_tab(mut s)
             let st_id = alloc_req_id(mut s)
             let msg_id = alloc_req_id(mut s)
             let stats_id = alloc_req_id(mut s)
@@ -994,7 +1610,7 @@ priv fn apply_ext_ui(mut s: AppState, move req: ExtUiKind) {
         .Select { .. } | .Confirm { .. } | .Input { .. } | .Editor { .. } => {}
         .Notify { message, notify_type, .. } => {
             s.next_toast_id += 1u64
-            s.toasts.push(ToastItem { id: s.next_toast_id, message, notify_type })
+            s.toasts.push(ToastItem { id: s.next_toast_id, message: message.clone(), notify_type: notify_type.clone() })
             while s.toasts.len() > 5u64 {
                 let _ = try {
                     let _ = s.toasts.remove(0u64)?
@@ -1090,6 +1706,7 @@ pub fn apply_rpc_inbound(mut s: AppState, move ev: RpcInbound) -> Vec<RpcCommand
             s.conn_status = .Connected
             s.status_detail = "Streaming"
             s.retry_banner = ""
+            sync_active_tab(mut s)
             []
         }
         .AgentEnd { will_retry } => {
@@ -1108,6 +1725,7 @@ pub fn apply_rpc_inbound(mut s: AppState, move ev: RpcInbound) -> Vec<RpcCommand
             if aborted {
                 s.messages.push(.Notice { text: "Run aborted." })
             }
+            sync_active_tab(mut s)
             let stats_id = alloc_req_id(mut s)
             [.GetSessionStats { id: stats_id }]
         }
@@ -1393,6 +2011,7 @@ pub fn apply_rpc_inbound(mut s: AppState, move ev: RpcInbound) -> Vec<RpcCommand
         .SessionInfoChanged { name } => {
             s.session.session_name = name ?? ""
             s.needs_session_refresh = true
+            sync_active_tab(mut s)
             []
         }
         .ThinkingLevelChanged { level } => {
@@ -1405,6 +2024,7 @@ pub fn apply_rpc_inbound(mut s: AppState, move ev: RpcInbound) -> Vec<RpcCommand
         }
         .ExtUiRequest { req } => {
             apply_ext_ui(mut s, move req)
+            sync_active_tab(mut s)
             []
         }
         .StderrLine { line } => {

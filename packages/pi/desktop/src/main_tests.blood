@@ -34,28 +34,28 @@ test "split UI renders headlessly and handles theme, thinking/tool toggles, new 
     let sh = ui.FakeShell {}
     let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_app)
 
-    let theme_id = ui.key("frame").child("root").child("sidebar").child("sidebar-foot").child("theme")
+    let theme_id = ui.key("frame").child("shell").child("root").child("sidebar").child("sidebar-foot").child("foot-right").child("theme")
     w.input_with(mut s, .Activate { id: theme_id }, draw_app, on_scene)
     assert s.theme == .Dark
+    assert is_dark(s.color_scheme)
 
     s.banner_error = "old error"
-    let new_sess_id = ui.key("frame").child("root").child("sidebar").child("new-session")
+    let new_sess_id = ui.key("frame").child("shell").child("root").child("sidebar").child("new-session")
     w.input_with(mut s, .Activate { id: new_sess_id }, draw_app, on_scene)
     assert s.banner_error == ""
 
-    // Collapse and reopen sidebar
-    let collapse_id = ui.key("frame").child("root").child("sidebar").child("brand").child("collapse-sidebar")
+    // Collapse and reopen sidebar via global top bar button
+    let collapse_id = ui.key("frame").child("shell").child("global-bar").child("bar-left").child("toggle-sidebar")
     w.input_with(mut s, .Activate { id: collapse_id }, draw_app, on_scene)
     assert !s.sidebar_open
     let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_app)
-    let reopen_id = ui.key("frame").child("root").child("main").child("topbar").child("breadcrumb").child("open-sidebar")
-    w.input_with(mut s, .Activate { id: reopen_id }, draw_app, on_scene)
+    w.input_with(mut s, .Activate { id: collapse_id }, draw_app, on_scene)
     assert s.sidebar_open
     let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_app)
 
-    let th_id = ui.key("frame").child("root").child("main").child("transcript").child("transcript-inner").child("chat-col").child("msg-0").child("thinking")
+    let th_id = ui.key("frame").child("shell").child("root").child("main").child("transcript").child("transcript-inner").child("chat-col").child("msg-0").child("body").child("thinking")
     w.input_with(mut s, .Activate { id: th_id }, draw_app, on_scene)
-    let tool_id = ui.key("frame").child("root").child("main").child("transcript").child("transcript-inner").child("chat-col").child("msg-0").child("tools").child("tool-0")
+    let tool_id = ui.key("frame").child("shell").child("root").child("main").child("transcript").child("transcript-inner").child("chat-col").child("msg-0").child("body").child("tools").child("tool-0")
     w.input_with(mut s, .Activate { id: tool_id }, draw_app, on_scene)
     match s.messages[0u64] {
         .Assistant { data } => {
@@ -66,17 +66,17 @@ test "split UI renders headlessly and handles theme, thinking/tool toggles, new 
     }
 
     // Segmented control switches streaming behavior directly
-    let fu_id = ui.key("frame").child("root").child("main").child("composer-wrap").child("composer-dock").child("composer-actions").child("composer-left").child("queue-seg").child("follow-up")
+    let fu_id = ui.key("frame").child("shell").child("root").child("main").child("composer-wrap").child("composer-dock").child("composer-actions").child("composer-left").child("queue-seg").child("follow-up")
     w.input_with(mut s, .Activate { id: fu_id }, draw_app, on_scene)
     assert s.streaming_behavior == .FollowUp
-    let steer_id = ui.key("frame").child("root").child("main").child("composer-wrap").child("composer-dock").child("composer-actions").child("composer-left").child("queue-seg").child("steer")
+    let steer_id = ui.key("frame").child("shell").child("root").child("main").child("composer-wrap").child("composer-dock").child("composer-actions").child("composer-left").child("queue-seg").child("steer")
     w.input_with(mut s, .Activate { id: steer_id }, draw_app, on_scene)
     assert s.streaming_behavior == .Steer
 
     let _ = reduce(mut s, .SetComposer("hello pi"))
     w.invalidate()
     let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_app)
-    let send_id = ui.key("frame").child("root").child("main").child("composer-wrap").child("composer-dock").child("composer-actions").child("send-stop").child("send")
+    let send_id = ui.key("frame").child("shell").child("root").child("main").child("composer-wrap").child("composer-dock").child("composer-actions").child("send-stop").child("send")
     w.input_with(mut s, .Activate { id: send_id }, draw_app, on_scene)
     assert s.composer_text == ""
     assert s.messages.len() == 2u64
@@ -85,7 +85,7 @@ test "split UI renders headlessly and handles theme, thinking/tool toggles, new 
     let _ = apply_rpc_inbound(mut s, .AgentStart)
     w.invalidate()
     let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_app)
-    let composer_stop_id = ui.key("frame").child("root").child("main").child("composer-wrap").child("composer-dock").child("composer-actions").child("send-stop").child("stop")
+    let composer_stop_id = ui.key("frame").child("shell").child("root").child("main").child("composer-wrap").child("composer-dock").child("composer-actions").child("send-stop").child("stop")
     w.input_with(mut s, .Activate { id: composer_stop_id }, draw_app, on_scene)
     assert s.awaiting_clear_queue_restore
 
@@ -94,7 +94,7 @@ test "split UI renders headlessly and handles theme, thinking/tool toggles, new 
     let _ = reduce(mut s, .SetComposer("via enter"))
     w.invalidate()
     let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_app)
-    let field_id = ui.key("frame").child("root").child("main").child("composer-wrap").child("composer-dock").child("composer")
+    let field_id = ui.key("frame").child("shell").child("root").child("main").child("composer-wrap").child("composer-dock").child("composer")
     w.input_with(mut s, .Focus { id: field_id }, draw_app, on_scene)
     w.input_with(mut s, .Key { key: ui.KeyIn.Enter, mods: ui.Mods {} }, draw_app, on_scene)
     assert s.messages.len() == 3u64
@@ -114,26 +114,34 @@ test "headless UI handles Confirm modal, Model Picker selection, and Diff drawer
         duration_ms: .Some(3u64)
     })
 
-    let w = ui.Scene.open<Msg>(256u64, 1200.0, 800.0)
+    let w = ui.Scene.open<Msg>(256u64, 1280.0, 820.0)
     let sh = ui.FakeShell {}
     let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_app)
 
-    // Open Diff drawer, select file tab, and close it
-    let diff_btn = ui.key("frame").child("root").child("main").child("topbar").child("topbar-right").child("diff-toggle")
+    // Open right Review pane, toggle Split <-> Unified, select file, close via ×
+    let diff_btn = ui.key("frame").child("shell").child("root").child("main").child("topbar").child("topbar-right").child("diff-toggle")
     w.input_with(mut s, .Activate { id: diff_btn }, draw_app, on_scene)
-    assert s.diff_open
+    assert s.right_pane_open
     let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_app)
-    let f0 = ui.key("frame").child("diff-overlay").child("panel").child("files").child("f-0")
+
+    let unified_btn = ui.key("frame").child("shell").child("root").child("review-pane").child("body").child("viewer").child("toolbar").child("modes").child("unified")
+    w.input_with(mut s, .Activate { id: unified_btn }, draw_app, on_scene)
+    assert s.diff_view_mode == .Unified
+    let split_btn = ui.key("frame").child("shell").child("root").child("review-pane").child("body").child("viewer").child("toolbar").child("modes").child("split")
+    w.input_with(mut s, .Activate { id: split_btn }, draw_app, on_scene)
+    assert s.diff_view_mode == .Split
+
+    let f0 = ui.key("frame").child("shell").child("root").child("review-pane").child("body").child("file-tree").child("diff-files").child("df-0")
     w.input_with(mut s, .Activate { id: f0 }, draw_app, on_scene)
     assert s.diff_selected_path == "foo.nix"
-    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_app)
-    let diff_close = ui.key("frame").child("diff-overlay").child("panel").child("hdr").child("actions").child("close")
-    w.input_with(mut s, .Activate { id: diff_close }, draw_app, on_scene)
-    assert !s.diff_open
+
+    let pane_close = ui.key("frame").child("shell").child("root").child("review-pane").child("tab-bar").child("tab").child("close")
+    w.input_with(mut s, .Activate { id: pane_close }, draw_app, on_scene)
+    assert !s.right_pane_open
     let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_app)
 
     // Open Model Picker (now in floating composer toolbar) and select a model
-    let model_btn = ui.key("frame").child("root").child("main").child("composer-wrap").child("composer-dock").child("composer-actions").child("composer-left").child("model-pill")
+    let model_btn = ui.key("frame").child("shell").child("root").child("main").child("composer-wrap").child("composer-dock").child("composer-actions").child("composer-left").child("model-pill")
     w.input_with(mut s, .Activate { id: model_btn }, draw_app, on_scene)
     assert s.model_picker_open
     let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_app)
@@ -155,17 +163,114 @@ test "headless UI handles Confirm modal, Model Picker selection, and Diff drawer
 
 test "empty state starter prompt card submits a user message" {
     let s = AppState.new("/home/ivokun/kebun", [])
-    let w = ui.Scene.open<Msg>(256u64, 1200.0, 800.0)
+    let w = ui.Scene.open<Msg>(256u64, 1280.0, 820.0)
     let sh = ui.FakeShell {}
     let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_app)
 
-    let starter = ui.key("frame").child("root").child("main").child("transcript").child("transcript-inner").child("chat-col").child("welcome").child("starters").child("row-0").child("starter-0")
+    let starter = ui.key("frame").child("shell").child("root").child("main").child("transcript").child("transcript-inner").child("chat-col").child("welcome").child("starters").child("row-0").child("starter-0")
     w.input_with(mut s, .Activate { id: starter }, draw_app, on_scene)
     assert s.messages.len() == 1u64
     match s.messages[0u64] {
         .User { text } => assert text == "Summarize this project"
         _ => assert false
     }
+}
+
+test "Home view and Search Sessions modal work headlessly" {
+    let s = AppState.new("/home/ivokun/kebun", [
+        SessionEntry { id: "s1", path: "/s/1.jsonl", project: "kebun", title: "Polish shell", display_time: "Dec 30 10:00" },
+    ])
+    let w = ui.Scene.open<Msg>(256u64, 1280.0, 820.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_app)
+
+    let home_btn = ui.key("frame").child("shell").child("global-bar").child("bar-left").child("nav-home")
+    w.input_with(mut s, .Activate { id: home_btn }, draw_app, on_scene)
+    assert s.active_view == .Home
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_app)
+
+    let search_btn = ui.key("frame").child("shell").child("global-bar").child("bar-left").child("nav-search")
+    w.input_with(mut s, .Activate { id: search_btn }, draw_app, on_scene)
+    assert s.search_sessions_open
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_app)
+
+    w.input_with(mut s, .Key { key: ui.KeyIn.Escape, mods: ui.Mods {} }, draw_app, on_scene)
+    assert !s.search_sessions_open
+}
+
+test "M6b Ctrl+F Find bar, Checks grouped tool panel, session menu, and Copy reply work headlessly" {
+    let s = AppState.new("/home/ivokun/kebun", [])
+    s.messages.push(.Assistant {
+        data: AssistantBlock {
+            text: "Done:\n\n```nix\n{ pkgs }: pkgs.hello\n```"
+            tool_calls: [
+                ToolCallCard { id: "t1", name: "read", args_json: "{\"path\":\"flake.nix\"}", done: true },
+                ToolCallCard { id: "t2", name: "bash", args_json: "{\"command\":\"nix fmt\"}", done: true },
+            ]
+        }
+    })
+    let w = ui.Scene.open<Msg>(256u64, 1280.0, 820.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_app)
+
+    // Ctrl+F opens Find bar, Esc closes it.
+    w.input_with(mut s, .Key { key: ui.KeyIn.Char { ch: 0x66u32 }, mods: ui.Mods { cmd: true } }, draw_app, on_scene)
+    assert s.find_bar_open
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_app)
+    w.input_with(mut s, .Key { key: ui.KeyIn.Escape, mods: ui.Mods {} }, draw_app, on_scene)
+    assert !s.find_bar_open
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_app)
+
+    // Grouped Checks panel toggles tool-1 detail.
+    let tool1 = ui.key("frame").child("shell").child("root").child("main").child("transcript").child("transcript-inner").child("chat-col").child("msg-0").child("body").child("tools").child("tool-1")
+    w.input_with(mut s, .Activate { id: tool1 }, draw_app, on_scene)
+    match s.messages[0u64] {
+        .Assistant { data } => assert data.tool_calls[1u64].expanded
+        _ => assert false
+    }
+
+    // Reply Copy button queues pending_copy_text.
+    let copy_reply = ui.key("frame").child("shell").child("root").child("main").child("transcript").child("transcript-inner").child("chat-col").child("msg-0").child("body").child("actions").child("copy-reply")
+    w.input_with(mut s, .Activate { id: copy_reply }, draw_app, on_scene)
+    assert s.pending_copy_text is .Some(_)
+
+    // Overflow session menu toggles open.
+    let menu_btn = ui.key("frame").child("shell").child("root").child("main").child("topbar").child("breadcrumb").child("session-menu-btn")
+    w.input_with(mut s, .Activate { id: menu_btn }, draw_app, on_scene)
+    assert s.session_menu_open
+}
+
+test "M6d slash popup, Settings Appearance controls, and Back to app work headlessly" {
+    let s = AppState.new("/home/ivokun/kebun", [])
+    s.workspace_files = ["flake.nix", "packages/pi/pi.nix"]
+    let w = ui.Scene.open<Msg>(256u64, 1280.0, 820.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_app)
+
+    // + trigger seeds "/" and renders slash popup.
+    let plus_btn = ui.key("frame").child("shell").child("root").child("main").child("composer-wrap").child("composer-dock").child("composer-actions").child("composer-left").child("slash-trigger")
+    w.input_with(mut s, .Activate { id: plus_btn }, draw_app, on_scene)
+    assert s.composer_text == "/"
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_app)
+
+    // Click "/settings" from slash popup (index 6).
+    let sc6 = ui.key("frame").child("shell").child("root").child("main").child("composer-wrap").child("slash-popup").child("sc-6")
+    w.input_with(mut s, .Activate { id: sc6 }, draw_app, on_scene)
+    assert s.active_view == .Settings
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_app)
+
+    // Switch theme pack to Rose Pine and zoom to 110%.
+    let rp_btn = ui.key("frame").child("shell").child("root").child("main").child("settings-view").child("content").child("content-inner").child("col").child("card").child("theme-pack").child("ctrl").child("rosepine")
+    w.input_with(mut s, .Activate { id: rp_btn }, draw_app, on_scene)
+    assert s.theme_pack == .RosePine
+    let z110 = ui.key("frame").child("shell").child("root").child("main").child("settings-view").child("content").child("content-inner").child("col").child("card").child("zoom").child("ctrl").child("z110")
+    w.input_with(mut s, .Activate { id: z110 }, draw_app, on_scene)
+    assert s.zoom_pct == 110u64
+
+    // Back to app returns to Session view.
+    let back = ui.key("frame").child("shell").child("root").child("main").child("settings-view").child("nav").child("back")
+    w.input_with(mut s, .Activate { id: back }, draw_app, on_scene)
+    assert s.active_view == .Session
 }
 
 test "global keyboard shortcuts Ctrl+B, Ctrl+K, Ctrl+,, Ctrl+N, and Esc work headlessly" {
@@ -186,12 +291,78 @@ test "global keyboard shortcuts Ctrl+B, Ctrl+K, Ctrl+,, Ctrl+N, and Esc work hea
     w.input_with(mut s, .Key { key: ui.KeyIn.Escape, mods: ui.Mods {} }, draw_app, on_scene)
     assert !s.model_picker_open
 
-    // Ctrl+, toggles theme
+    // Ctrl+, toggles Settings view
     let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_app)
     w.input_with(mut s, .Key { key: ui.KeyIn.Char { ch: 0x2Cu32 }, mods: ui.Mods { cmd: true } }, draw_app, on_scene)
-    assert s.theme == .Dark
+    assert s.active_view == .Settings
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_app)
+
+    // Ctrl+P opens Search Sessions modal
+    w.input_with(mut s, .Key { key: ui.KeyIn.Char { ch: 0x70u32 }, mods: ui.Mods { cmd: true } }, draw_app, on_scene)
+    assert s.search_sessions_open
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_app)
+    w.input_with(mut s, .Key { key: ui.KeyIn.Escape, mods: ui.Mods {} }, draw_app, on_scene)
+    assert !s.search_sessions_open
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_app)
 
     // Ctrl+N triggers NewSession (clears banner_error)
     w.input_with(mut s, .Key { key: ui.KeyIn.Char { ch: 0x6Eu32 }, mods: ui.Mods { cmd: true } }, draw_app, on_scene)
     assert s.banner_error == ""
+}
+
+test "M6e slash /diff, @ mention popup, Settings reduce-motion & timeline-width, and Review filter work headlessly" {
+    let s = AppState.new("/home/ivokun/kebun", [])
+    s.workspace_files = ["flake.nix", "packages/pi/pi.nix"]
+    let w = ui.Scene.open<Msg>(256u64, 1280.0, 820.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_app)
+
+    // Slash popup clicking "/diff" (index 2) opens right Review pane.
+    let _ = reduce(mut s, .SetComposer("/"))
+    w.invalidate()
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_app)
+    let sc2 = ui.key("frame").child("shell").child("root").child("main").child("composer-wrap").child("slash-popup").child("sc-2")
+    w.input_with(mut s, .Activate { id: sc2 }, draw_app, on_scene)
+    assert s.right_pane_open
+    assert s.composer_text == ""
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_app)
+
+    // Right Review pane filters files and closes cleanly.
+    let raw_two = "diff --git a/foo.nix b/foo.nix\n--- a/foo.nix\n+++ b/foo.nix\n@@ -1 +1 @@\n-a\n+b\ndiff --git a/bar.nix b/bar.nix\n--- a/bar.nix\n+++ b/bar.nix\n@@ -1 +1 @@\n-c\n+d\n"
+    apply_git_diff(mut s, raw_two, "")
+    assert all_review_diffs(s).len() == 2u64
+    let _ = reduce(mut s, .SetDiffFilter("bar"))
+    assert all_review_diffs(s).len() == 1u64
+    w.invalidate()
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_app)
+    let df0 = ui.key("frame").child("shell").child("root").child("review-pane").child("body").child("file-tree").child("diff-files").child("df-0")
+    w.input_with(mut s, .Activate { id: df0 }, draw_app, on_scene)
+    assert s.diff_selected_path == "bar.nix"
+    let pane_close = ui.key("frame").child("shell").child("root").child("review-pane").child("tab-bar").child("tab").child("close")
+    w.input_with(mut s, .Activate { id: pane_close }, draw_app, on_scene)
+    assert !s.right_pane_open
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_app)
+
+    // "@" mention popup inserts selected workspace file path.
+    let _ = reduce(mut s, .SetComposer("check @pi"))
+    w.invalidate()
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_app)
+    let mf0 = ui.key("frame").child("shell").child("root").child("main").child("composer-wrap").child("mention-popup").child("mf-0")
+    w.input_with(mut s, .Activate { id: mf0 }, draw_app, on_scene)
+    assert s.composer_text == "check @packages/pi/pi.nix "
+
+    // Settings › Appearance › Reduce motion + Preferences › Timeline width.
+    let _ = reduce(mut s, .SetActiveView(.Settings))
+    w.invalidate()
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_app)
+    let rm_on = ui.key("frame").child("shell").child("root").child("main").child("settings-view").child("content").child("content-inner").child("col").child("card").child("reduce-motion").child("ctrl").child("on")
+    w.input_with(mut s, .Activate { id: rm_on }, draw_app, on_scene)
+    assert s.reduce_motion
+    let pref_tab = ui.key("frame").child("shell").child("root").child("main").child("settings-view").child("nav").child("tabs").child("preferences")
+    w.input_with(mut s, .Activate { id: pref_tab }, draw_app, on_scene)
+    assert s.settings_tab == .Preferences
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_app)
+    let tl_focused = ui.key("frame").child("shell").child("root").child("main").child("settings-view").child("content").child("content-inner").child("col").child("card").child("timeline-width").child("ctrl").child("focused")
+    w.input_with(mut s, .Activate { id: tl_focused }, draw_app, on_scene)
+    assert s.timeline_width == .Focused
 }

@@ -54,3 +54,22 @@ test "extract_tool_diff handles edit result diff, edit oldText/newText, and writ
 
     assert extract_tool_diff("read", "{\"path\":\"x\"}", "") is .None
 }
+
+test "M6c status detection, hunk line numbers, split pairing, and unmodified gap separators" {
+    let raw = "diff --git a/src/new.ts b/src/new.ts\nnew file mode 100644\n--- /dev/null\n+++ b/src/new.ts\n@@ -0,0 +1,2 @@\n+a\n+b\ndiff --git a/src/gone.ts b/src/gone.ts\ndeleted file mode 100644\n--- a/src/gone.ts\n+++ /dev/null\n@@ -1,1 +0,0 @@\n-bye\ndiff --git a/src/net/stream.ts b/src/net/stream.ts\n--- a/src/net/stream.ts\n+++ b/src/net/stream.ts\n@@ -1,2 +1,2 @@\n-old\n+new\n ctx\n@@ -5,1 +5,2 @@\n keep\n+more\n"
+    let diffs = parse_unified_diff(raw)
+    assert diffs.len() == 3u64
+    assert diffs[0u64].status == "A" && diffs[0u64].adds == 2u64 && diffs[0u64].dels == 0u64
+    assert diffs[1u64].status == "D" && diffs[1u64].adds == 0u64 && diffs[1u64].dels == 1u64
+    assert diffs[2u64].status == "M" && diffs[2u64].dir_path == "src/net/" && diffs[2u64].file_name == "stream.ts"
+
+    let srows = build_split_rows(diffs[2u64])
+    assert srows.len() == 5u64
+    assert srows[0u64].old_no == .Some(1u64) && srows[0u64].old_text == "old"
+    assert srows[0u64].new_no == .Some(1u64) && srows[0u64].new_text == "new"
+    assert srows[2u64].is_separator && srows[2u64].sep_label == "⇕ 2 unmodified lines"
+
+    let urows = build_unified_rows(diffs[2u64])
+    assert urows.len() == 6u64
+    assert urows[3u64].gap_label == "⇕ 2 unmodified lines"
+}

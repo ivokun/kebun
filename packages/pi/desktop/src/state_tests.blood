@@ -366,3 +366,133 @@ test "SetStreamingBehavior sets Steer and FollowUp directly" {
     let _ = reduce(mut s, .SetStreamingBehavior(.Steer))
     assert s.streaming_behavior == .Steer
 }
+
+test "M6a OpenCode default theme tokens, avatar helpers, session tabs, and search filter" {
+    let op_light = palette_for_pack(.OpenCode, .Light)
+    let op_dark = palette_for_pack(.OpenCode, .Dark)
+    assert !op_light.dark && op_dark.dark
+    assert op_light.bg_base == ui.Color.from_rgb(0xffffffu32, 1.0)
+    assert op_light.bg_deep == ui.Color.from_rgb(0xfafafau32, 1.0)
+    assert op_light.accent == ui.Color.from_rgb(0x3b5cf6u32, 1.0)
+    assert op_dark.bg_base == ui.Color.from_rgb(0x161616u32, 1.0)
+    assert op_dark.bg_deep == ui.Color.from_rgb(0x080808u32, 1.0)
+    assert op_dark.accent == ui.Color.from_rgb(0xa2bcffu32, 1.0)
+
+    let rp_light = palette_for_pack(.RosePine, .Light)
+    assert rp_light.pack == .RosePine && rp_light.bg_base == ui.Color.from_rgb(0xfaf4edu32, 1.0)
+
+    assert avatar_letter("kebun") == "K"
+    assert avatar_letter("___") == "P"
+    assert zoom_scale(90u64) == 0.9
+    assert zoom_scale(125u64) == 1.25
+
+    let s = AppState.new("/repo/kebun", [
+        SessionEntry { id: "s1", path: "/s/1.jsonl", project: "kebun", title: "Fix tabs", timestamp: "2026-12-30T01:00:00Z" },
+        SessionEntry { id: "s2", path: "/s/2.jsonl", project: "ume", title: "Audit Nix", timestamp: "2026-12-30T02:00:00Z" },
+    ])
+    assert s.open_tabs.len() == 1u64
+    assert session_matches_search(s.discovered_sessions[0u64], "tabs")
+    assert !session_matches_search(s.discovered_sessions[1u64], "tabs")
+
+    let _ = reduce(mut s, .SwitchSession("/s/1.jsonl"))
+    let _ = reduce(mut s, .SwitchSession("/s/2.jsonl"))
+    assert s.open_tabs.len() == 3u64
+    let close_cmds = reduce(mut s, .CloseTab(2u64))
+    assert s.open_tabs.len() == 2u64
+    assert close_cmds.len() == 1u64
+    assert close_cmds[0u64] is .SwitchSession { .. }
+
+    let _ = reduce(mut s, .SetActiveView(.Home))
+    assert s.active_view == .Home
+    let _ = reduce(mut s, .SetZoomPct(110u64))
+    assert s.zoom_pct == 110u64
+    let _ = reduce(mut s, .SetTimelineWidth(.Focused))
+    assert timeline_max_w(s.timeline_width) == 696.0
+}
+
+test "M6b UTF-8 truncation, Find bar matching, session menu, and CopyText" {
+    let emoji = "hi 😀 world"
+    let cut = truncate_utf8(emoji, 5u64)
+    assert cut.ends_with("…")
+    assert cut.len() <= 8u64
+
+    let s = AppState.new("/repo", [])
+    s.messages.push(.User { text: "Fix the Diff Review drawer" })
+    s.messages.push(.Assistant {
+        data: AssistantBlock {
+            text: "Updated modals.blood cleanly."
+            thinking: "check scroll container"
+            tool_calls: [
+                ToolCallCard { id: "t1", name: "read", args_json: "{\"path\":\"modals.blood\"}", done: true },
+                ToolCallCard { id: "t2", name: "edit", args_json: "{\"path\":\"modals.blood\"}", done: true },
+            ]
+        }
+    })
+    let _ = reduce(mut s, .OpenFindBar)
+    assert s.find_bar_open
+    let _ = reduce(mut s, .SetFindQuery("modals"))
+    assert count_find_matches(s) == 1u64
+    let _ = reduce(mut s, .CloseFindBar)
+    assert !s.find_bar_open && s.find_query == ""
+
+    let _ = reduce(mut s, .ToggleSessionMenu)
+    assert s.session_menu_open
+    let _ = reduce(mut s, .CloseSessionMenu)
+    assert !s.session_menu_open
+
+    let _ = reduce(mut s, .CopyText("hello"))
+    assert s.pending_copy_text == .Some("hello")
+}
+
+test "M6c all_review_diffs merges/dedups, filters, and cycles prev/next files" {
+    let s = AppState.new("/repo", [])
+    s.session_diffs.push(FileDiff { path: "src/a.blood", summary: "+1 -0", status: "M", adds: 1u64, dels: 0u64, file_name: "a.blood", dir_path: "src/" })
+    s.workspace_diffs.push(FileDiff { path: "src/a.blood", summary: "+2 -1", status: "M", adds: 2u64, dels: 1u64, file_name: "a.blood", dir_path: "src/" })
+    s.workspace_diffs.push(FileDiff { path: "src/b.nix", summary: "+3 -0", status: "A", adds: 3u64, dels: 0u64, file_name: "b.nix", dir_path: "src/" })
+
+    let all = all_review_diffs(s)
+    assert all.len() == 2u64
+    assert all[0u64].adds == 2u64 // workspace preferred
+
+    let _ = reduce(mut s, .SetDiffFilter("nix"))
+    assert all_review_diffs(s).len() == 1u64
+    let _ = reduce(mut s, .SetDiffFilter(""))
+
+    let _ = reduce(mut s, .DiffNextFile)
+    assert s.diff_selected_path == "src/b.nix"
+    let _ = reduce(mut s, .DiffPrevFile)
+    assert s.diff_selected_path == "src/a.blood"
+}
+
+test "M6d slash commands, @ file mentions, and settings state transitions" {
+    let slash = matching_slash_commands("/d")
+    assert slash.len() == 1u64 && slash[0u64].0 == "/diff"
+    assert matching_slash_commands("/new extra").len() == 0u64
+
+    assert active_mention_query("check @src/ma") == .Some("src/ma")
+    assert active_mention_query("no mention here") is .None
+    let files: Vec<str> = ["packages/pi/pi.nix", "src/main.blood", "README.md"]
+    let matches = matching_workspace_files(files, "MAIN")
+    assert matches.len() == 1u64 && matches[0u64] == "src/main.blood"
+
+    let s = AppState.new("/repo", [])
+    let _ = reduce(mut s, .SetComposer("read @mai"))
+    let _ = reduce(mut s, .InsertMention("src/main.blood"))
+    assert s.composer_text == "read @src/main.blood "
+
+    // Exact slash command intercepts SubmitPrompt instead of sending to Pi.
+    let _ = reduce(mut s, .SetComposer("/diff"))
+    let cmds = reduce(mut s, .SubmitPrompt)
+    assert cmds.len() == 0u64
+    assert s.composer_text == ""
+    assert s.right_pane_open
+
+    let _ = reduce(mut s, .SetThemePack(.RosePine))
+    assert s.theme_pack == .RosePine
+    let _ = reduce(mut s, .SetColorScheme(.Dark))
+    assert is_dark(s.color_scheme) && s.theme == .Dark
+    let _ = reduce(mut s, .SetZoomPct(110u64))
+    assert s.zoom_pct == 110u64
+    let _ = reduce(mut s, .SetTimelineWidth(.Wide))
+    assert s.timeline_width == .Wide
+}

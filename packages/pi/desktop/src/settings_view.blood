@@ -1,0 +1,360 @@
+namespace pi_desktop
+
+priv fn draw_setting_row_hdr(title: str, desc: str, p: Palette, zoom_pct: u64, mut v: ui.View<Msg>) {
+    let title_st = v.style(ui.Style {
+        color: .Some(p.text)
+        font: ui.Font { size_pt: scaled_pt(TYPO_UI_PT, zoom_pct), face: ui.FACE_MEDIUM }
+    })
+    let desc_st = v.style(ui.Style {
+        color: .Some(p.muted)
+        font: ui.Font { size_pt: scaled_pt(TYPO_UI_SMALL_PT, zoom_pct), face: ui.FACE_REGULAR }
+    })
+    v.col("meta", ui.Box { w: .Fill, gap: 3.0 }) { mut v =>
+        v.text("t", title, title_st)
+        v.text("d", desc, desc_st)
+    }
+}
+
+priv fn draw_seg_option(
+    key: str,
+    label: str,
+    active: bool,
+    move msg: Msg,
+    p: Palette,
+    zoom_pct: u64,
+    mut v: ui.View<Msg>,
+) {
+    let active_st = v.style(ui.Style {
+        bg: .Some(p.bg_base)
+        border: .Some(p.border_base)
+        border_w: 1.0
+        color: .Some(p.text)
+        radius: 6.0
+        pad: ui.Insets.xy(10.0, 4.0)
+        font: ui.Font { size_pt: scaled_pt(TYPO_UI_SMALL_PT, zoom_pct), face: ui.FACE_MEDIUM }
+    })
+    let inactive_st = v.style(ui.Style {
+        hover_bg: .Some(p.hover)
+        color: .Some(p.muted)
+        radius: 6.0
+        pad: ui.Insets.xy(10.0, 4.0)
+        font: ui.Font { size_pt: scaled_pt(TYPO_UI_SMALL_PT, zoom_pct), face: ui.FACE_REGULAR }
+    })
+    v.button_styled(key, label, if active { active_st } else { inactive_st }, move msg)
+}
+
+priv fn draw_shortcut_row(key: str, label: str, cap: str, p: Palette, zoom_pct: u64, mut v: ui.View<Msg>) {
+    let lbl_st = v.style(ui.Style {
+        color: .Some(p.text)
+        font: ui.Font { size_pt: scaled_pt(TYPO_UI_PT, zoom_pct) }
+    })
+    let cap_st = v.style(ui.Style {
+        bg: .Some(p.bg_base)
+        border: .Some(p.border_base)
+        border_w: 1.0
+        color: .Some(p.muted)
+        radius: 5.0
+        pad: ui.Insets.xy(8.0, 3.0)
+        font: ui.Font { size_pt: scaled_pt(11.5, zoom_pct), face: ui.FACE_MONO }
+    })
+    v.row(key, ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, pad: ui.Insets.xy(18.0, 12.0) }) { mut v =>
+        v.text("lbl", label, lbl_st)
+        v.text("cap", cap, cap_st)
+    }
+}
+
+priv fn settings_tab_matches(label: str, query: str) -> bool {
+    let q = query.trim().lower()
+    if q == "" { return true }
+    label.lower().contains(q)
+}
+
+/// Full OpenCode-inspired Settings view matching `oc-showcase-appearance.png`.
+pub fn draw_settings_view(s: AppState, p: Palette, zoom_pct: u64, mut v: ui.View<Msg>) {
+    let hairline_st = v.style(ui.Style { bg: .Some(p.border_muted) })
+    let back_st = v.style(ui.Style {
+        hover_bg: .Some(p.hover)
+        pressed_bg: .Some(p.row_active)
+        color: .Some(p.muted)
+        radius: 6.0
+        pad: ui.Insets.xy(8.0, 6.0)
+        font: ui.Font { size_pt: scaled_pt(TYPO_UI_PT, zoom_pct), face: ui.FACE_MEDIUM }
+    })
+    let search_st = v.style(ui.Style {
+        bg: .Some(p.layer1)
+        border: .Some(p.border_base)
+        hover_border: .Some(p.border_strong)
+        border_w: 1.0
+        color: .Some(p.text)
+        radius: 7.0
+        pad: ui.Insets.xy(10.0, 6.0)
+        font: ui.Font { size_pt: scaled_pt(TYPO_UI_SMALL_PT, zoom_pct) }
+    })
+    let nav_st = v.style(ui.Style {
+        hover_bg: .Some(p.hover)
+        color: .Some(p.muted)
+        radius: 6.0
+        pad: ui.Insets.xy(10.0, 7.0)
+        font: ui.Font { size_pt: scaled_pt(TYPO_UI_PT, zoom_pct), face: ui.FACE_REGULAR }
+    })
+    let nav_active_st = v.style(ui.Style {
+        bg: .Some(p.row_active)
+        color: .Some(p.text)
+        radius: 6.0
+        pad: ui.Insets.xy(10.0, 7.0)
+        font: ui.Font { size_pt: scaled_pt(TYPO_UI_PT, zoom_pct), face: ui.FACE_MEDIUM }
+    })
+    let heading_st = v.style(ui.Style {
+        color: .Some(p.text)
+        font: ui.Font { size_pt: scaled_pt(19.0, zoom_pct), face: ui.FACE_SEMIBOLD }
+    })
+    let sub_st = v.style(ui.Style {
+        color: .Some(p.muted)
+        font: ui.Font { size_pt: scaled_pt(TYPO_UI_PT, zoom_pct) }
+    })
+    let card_st = v.style(ui.Style {
+        bg: .Some(p.layer1)
+        border: .Some(p.border_muted)
+        border_w: 1.0
+        radius: 10.0
+    })
+    let seg_track_st = v.style(ui.Style {
+        bg: .Some(p.layer2)
+        radius: 7.0
+        pad: ui.Insets.all(2.0)
+    })
+    let badge_st = v.style(ui.Style {
+        bg: .Some(p.bg_base)
+        border: .Some(p.border_base)
+        border_w: 1.0
+        color: .Some(p.text)
+        radius: 6.0
+        pad: ui.Insets.xy(12.0, 5.0)
+        font: ui.Font { size_pt: scaled_pt(TYPO_UI_SMALL_PT, zoom_pct) }
+    })
+    let mono_badge_st = v.style(ui.Style {
+        bg: .Some(p.bg_base)
+        border: .Some(p.border_base)
+        border_w: 1.0
+        color: .Some(p.text)
+        radius: 6.0
+        pad: ui.Insets.xy(12.0, 5.0)
+        font: ui.Font { size_pt: scaled_pt(TYPO_UI_SMALL_PT, zoom_pct), face: ui.FACE_MONO }
+    })
+    let model_row_st = v.style(ui.Style {
+        hover_bg: .Some(p.hover)
+        pad: ui.Insets.xy(18.0, 11.0)
+    })
+    let model_row_active_st = v.style(ui.Style {
+        bg: .Some(p.row_active)
+        pad: ui.Insets.xy(18.0, 11.0)
+    })
+    let check_st = v.style(ui.Style {
+        color: .Some(p.success)
+        font: ui.Font { size_pt: scaled_pt(12.5, zoom_pct), face: ui.FACE_SEMIBOLD }
+    })
+    let name_st = v.style(ui.Style {
+        color: .Some(p.text)
+        font: ui.Font { size_pt: scaled_pt(TYPO_UI_PT, zoom_pct), face: ui.FACE_MEDIUM }
+    })
+    let meta_st = v.style(ui.Style {
+        color: .Some(p.faint)
+        font: ui.Font { size_pt: scaled_pt(11.5, zoom_pct) }
+    })
+
+    v.row("settings-view", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        // ── Left Navigation (224pt) ──────────────────────────────────────
+        v.col("nav", ui.Box { w: .Fixed(224.0), h: .Fill, gap: 6.0, pad: ui.Insets.all(24.0) }) { mut v =>
+            v.button_styled("back", "← Back to app", back_st, .SetActiveView(.Session))
+            v.rect("spacer", ui.Box { w: .Fill, h: .Fixed(8.0) })
+            v.field("search", "Search", s.settings_search, ui.FieldSpec { w: .Fill, h: .Fixed(32.0), style: search_st }, |move t| .SetSettingsSearch(move t))
+            v.col("tabs", ui.Box { w: .Fill, gap: 2.0, pad: ui.Insets { top: 8.0 } }) { mut v =>
+                if settings_tab_matches("Preferences", s.settings_search) {
+                    v.button_styled("preferences", "Preferences", if s.settings_tab == .Preferences { nav_active_st } else { nav_st }, .SetSettingsTab(.Preferences))
+                }
+                if settings_tab_matches("Appearance", s.settings_search) {
+                    v.button_styled("appearance", "Appearance", if s.settings_tab == .Appearance { nav_active_st } else { nav_st }, .SetSettingsTab(.Appearance))
+                }
+                if settings_tab_matches("Shortcuts", s.settings_search) {
+                    v.button_styled("shortcuts", "Shortcuts", if s.settings_tab == .Shortcuts { nav_active_st } else { nav_st }, .SetSettingsTab(.Shortcuts))
+                }
+                if settings_tab_matches("Models & Providers", s.settings_search) {
+                    v.button_styled("models", "Models & Providers", if s.settings_tab == .Models { nav_active_st } else { nav_st }, .SetSettingsTab(.Models))
+                }
+            }
+        }
+
+        // ── Right Content Column (max_w 680pt) ───────────────────────────
+        v.scroll("content", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.col("content-inner", ui.Box { w: .Fill, align: .Center, pad: ui.Insets.xy(28.0, 32.0) }) { mut v =>
+                v.col("col", ui.Box { w: .Fill, max_w: 680.0, gap: 18.0 }) { mut v =>
+                    match s.settings_tab {
+                        .Appearance => {
+                            v.col("hdr", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
+                                v.text("title", "Appearance", heading_st)
+                                v.text("sub", "Customize theme, fonts, and display scale", sub_st)
+                            }
+                            v.col("card", ui.Box { w: .Fill, style: card_st }) { mut v =>
+                                v.row("color-scheme", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, gap: 16.0, pad: ui.Insets.xy(18.0, 14.0) }) { mut v =>
+                                    draw_setting_row_hdr("Color scheme", "Choose whether Pi Desktop follows system, light, or dark", p, zoom_pct, mut v)
+                                    v.row("ctrl", ui.Box { w: .Hug, gap: 2.0, style: seg_track_st }) { mut v =>
+                                        draw_seg_option("sys", "System", s.color_scheme == .System, .SetColorScheme(.System), p, zoom_pct, mut v)
+                                        draw_seg_option("light", "Light", s.color_scheme == .Light, .SetColorScheme(.Light), p, zoom_pct, mut v)
+                                        draw_seg_option("dark", "Dark", s.color_scheme == .Dark, .SetColorScheme(.Dark), p, zoom_pct, mut v)
+                                    }
+                                }
+                                v.rect("d1", ui.Box { w: .Fill, h: .Fixed(1.0), style: hairline_st })
+                                v.row("theme-pack", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, gap: 16.0, pad: ui.Insets.xy(18.0, 14.0) }) { mut v =>
+                                    draw_setting_row_hdr("Theme", "Switch between OpenCode default and Rose Pine", p, zoom_pct, mut v)
+                                    v.row("ctrl", ui.Box { w: .Hug, gap: 2.0, style: seg_track_st }) { mut v =>
+                                        draw_seg_option("opencode", "OpenCode", s.theme_pack == .OpenCode, .SetThemePack(.OpenCode), p, zoom_pct, mut v)
+                                        draw_seg_option("rosepine", "Rose Pine", s.theme_pack == .RosePine, .SetThemePack(.RosePine), p, zoom_pct, mut v)
+                                    }
+                                }
+                                v.rect("d2", ui.Box { w: .Fill, h: .Fixed(1.0), style: hairline_st })
+                                v.row("ui-font", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, gap: 16.0, pad: ui.Insets.xy(18.0, 14.0) }) { mut v =>
+                                    draw_setting_row_hdr("UI Font", "Font used throughout the interface", p, zoom_pct, mut v)
+                                    v.text("val", "Inter", badge_st)
+                                }
+                                v.rect("d3", ui.Box { w: .Fill, h: .Fixed(1.0), style: hairline_st })
+                                v.row("code-font", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, gap: 16.0, pad: ui.Insets.xy(18.0, 14.0) }) { mut v =>
+                                    draw_setting_row_hdr("Code Font", "Monospace font used in code blocks and diffs", p, zoom_pct, mut v)
+                                    v.text("val", "IBM Plex Mono", mono_badge_st)
+                                }
+                                v.rect("d4", ui.Box { w: .Fill, h: .Fixed(1.0), style: hairline_st })
+                                v.row("zoom", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, gap: 16.0, pad: ui.Insets.xy(18.0, 14.0) }) { mut v =>
+                                    draw_setting_row_hdr("Zoom", "Make text and controls larger across the app", p, zoom_pct, mut v)
+                                    v.row("ctrl", ui.Box { w: .Hug, gap: 2.0, style: seg_track_st }) { mut v =>
+                                        draw_seg_option("z90", "90%", s.zoom_pct == 90u64, .SetZoomPct(90u64), p, zoom_pct, mut v)
+                                        draw_seg_option("z100", "100%", s.zoom_pct == 100u64, .SetZoomPct(100u64), p, zoom_pct, mut v)
+                                        draw_seg_option("z110", "110%", s.zoom_pct == 110u64, .SetZoomPct(110u64), p, zoom_pct, mut v)
+                                        draw_seg_option("z125", "125%", s.zoom_pct == 125u64, .SetZoomPct(125u64), p, zoom_pct, mut v)
+                                    }
+                                }
+                                v.rect("d5", ui.Box { w: .Fill, h: .Fixed(1.0), style: hairline_st })
+                                v.row("reduce-motion", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, gap: 16.0, pad: ui.Insets.xy(18.0, 14.0) }) { mut v =>
+                                    draw_setting_row_hdr("Reduce motion", "Minimize transitions and animated indicators", p, zoom_pct, mut v)
+                                    v.row("ctrl", ui.Box { w: .Hug, gap: 2.0, style: seg_track_st }) { mut v =>
+                                        draw_seg_option("off", "Off", !s.reduce_motion, .ToggleReduceMotion, p, zoom_pct, mut v)
+                                        draw_seg_option("on", "On", s.reduce_motion, .ToggleReduceMotion, p, zoom_pct, mut v)
+                                    }
+                                }
+                            }
+                        }
+                        .Preferences => {
+                            v.col("hdr", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
+                                v.text("title", "Preferences", heading_st)
+                                v.text("sub", "Reading layout, streaming queue, and review behavior", sub_st)
+                            }
+                            v.col("card", ui.Box { w: .Fill, style: card_st }) { mut v =>
+                                v.row("timeline-width", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, gap: 16.0, pad: ui.Insets.xy(18.0, 14.0) }) { mut v =>
+                                    draw_setting_row_hdr("Timeline width", "Maximum width of the centered conversation column", p, zoom_pct, mut v)
+                                    v.row("ctrl", ui.Box { w: .Hug, gap: 2.0, style: seg_track_st }) { mut v =>
+                                        draw_seg_option("focused", "Focused", s.timeline_width == .Focused, .SetTimelineWidth(.Focused), p, zoom_pct, mut v)
+                                        draw_seg_option("comfortable", "Comfortable", s.timeline_width == .Comfortable, .SetTimelineWidth(.Comfortable), p, zoom_pct, mut v)
+                                        draw_seg_option("wide", "Wide", s.timeline_width == .Wide, .SetTimelineWidth(.Wide), p, zoom_pct, mut v)
+                                    }
+                                }
+                                v.rect("d1", ui.Box { w: .Fill, h: .Fixed(1.0), style: hairline_st })
+                                v.row("queue-mode", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, gap: 16.0, pad: ui.Insets.xy(18.0, 14.0) }) { mut v =>
+                                    draw_setting_row_hdr("Streaming queue mode", "How prompts submitted while Pi streams are handled", p, zoom_pct, mut v)
+                                    v.row("ctrl", ui.Box { w: .Hug, gap: 2.0, style: seg_track_st }) { mut v =>
+                                        draw_seg_option("steer", "Steer", s.streaming_behavior == .Steer, .SetStreamingBehavior(.Steer), p, zoom_pct, mut v)
+                                        draw_seg_option("followup", "Follow-up", s.streaming_behavior == .FollowUp, .SetStreamingBehavior(.FollowUp), p, zoom_pct, mut v)
+                                    }
+                                }
+                                v.rect("d2", ui.Box { w: .Fill, h: .Fixed(1.0), style: hairline_st })
+                                v.row("diff-view", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, gap: 16.0, pad: ui.Insets.xy(18.0, 14.0) }) { mut v =>
+                                    draw_setting_row_hdr("Diff view", "Default layout inside the Files Changed Review pane", p, zoom_pct, mut v)
+                                    v.row("ctrl", ui.Box { w: .Hug, gap: 2.0, style: seg_track_st }) { mut v =>
+                                        draw_seg_option("split", "Split", s.diff_view_mode == .Split, .SetDiffViewMode(.Split), p, zoom_pct, mut v)
+                                        draw_seg_option("unified", "Unified", s.diff_view_mode == .Unified, .SetDiffViewMode(.Unified), p, zoom_pct, mut v)
+                                    }
+                                }
+                            }
+                        }
+                        .Shortcuts => {
+                            v.col("hdr", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
+                                v.text("title", "Shortcuts", heading_st)
+                                v.text("sub", "Keyboard navigation across Pi Desktop", sub_st)
+                            }
+                            v.col("card", ui.Box { w: .Fill, style: card_st }) { mut v =>
+                                draw_shortcut_row("s0", "Submit prompt", "Enter", p, zoom_pct, mut v)
+                                v.rect("d0", ui.Box { w: .Fill, h: .Fixed(1.0), style: hairline_st })
+                                draw_shortcut_row("s1", "Dismiss overlay / abort run", "Esc", p, zoom_pct, mut v)
+                                v.rect("d1", ui.Box { w: .Fill, h: .Fixed(1.0), style: hairline_st })
+                                draw_shortcut_row("s2", "New session", "Ctrl+N", p, zoom_pct, mut v)
+                                v.rect("d2", ui.Box { w: .Fill, h: .Fixed(1.0), style: hairline_st })
+                                draw_shortcut_row("s3", "Toggle Model Picker", "Ctrl+K", p, zoom_pct, mut v)
+                                v.rect("d3", ui.Box { w: .Fill, h: .Fixed(1.0), style: hairline_st })
+                                draw_shortcut_row("s4", "Toggle sidebar", "Ctrl+B", p, zoom_pct, mut v)
+                                v.rect("d4", ui.Box { w: .Fill, h: .Fixed(1.0), style: hairline_st })
+                                draw_shortcut_row("s5", "Find in session", "Ctrl+F", p, zoom_pct, mut v)
+                                v.rect("d5", ui.Box { w: .Fill, h: .Fixed(1.0), style: hairline_st })
+                                draw_shortcut_row("s6", "Search sessions", "Ctrl+P", p, zoom_pct, mut v)
+                                v.rect("d6", ui.Box { w: .Fill, h: .Fixed(1.0), style: hairline_st })
+                                draw_shortcut_row("s7", "Toggle Review pane", "Ctrl+D", p, zoom_pct, mut v)
+                                v.rect("d7", ui.Box { w: .Fill, h: .Fixed(1.0), style: hairline_st })
+                                draw_shortcut_row("s8", "Open Settings", "Ctrl+,", p, zoom_pct, mut v)
+                            }
+                        }
+                        .Models => {
+                            v.col("hdr", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
+                                v.text("title", "Models & Providers", heading_st)
+                                v.text("sub", "Models reported by the running Pi RPC session", sub_st)
+                            }
+                            v.col("card", ui.Box { w: .Fill, style: card_st }) { mut v =>
+                                let active_id = match s.session.model {
+                                    .Some(m) => m.id.clone()
+                                    .None => ""
+                                }
+                                if s.available_models.len() == 0u64 {
+                                    v.row("empty", ui.Box { w: .Fill, pad: ui.Insets.xy(18.0, 14.0) }) { mut v =>
+                                        v.text("t", "No models reported yet.", sub_st)
+                                    }
+                                } else {
+                                    let mi: u64 = 0u64
+                                    while mi < s.available_models.len() {
+                                        let m = s.available_models[mi]
+                                        let is_act = m.id == active_id
+                                        if mi > 0u64 {
+                                            v.rect("d-${mi}", ui.Box { w: .Fill, h: .Fixed(1.0), style: hairline_st })
+                                        }
+                                        let ctx = if m.context_window > 0u64 { " · ${format_tokens_compact(m.context_window)}" } else { "" }
+                                        let rtag = if m.reasoning { " · reasoning" } else { "" }
+                                        v.row("m-${mi}", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, gap: 8.0, style: if is_act { model_row_active_st } else { model_row_st } }) { mut v =>
+                                            v.on_click(.SelectModel(m.provider.clone(), m.id.clone()))
+                                            v.row("left", ui.Box { w: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                                                v.text("chk", if is_act { "✓" } else { " " }, check_st)
+                                                v.text("name", if m.name != "" { m.name.clone() } else { m.id.clone() }, name_st)
+                                            }
+                                            v.text("meta", "${m.provider}${ctx}${rtag}", meta_st)
+                                        }
+                                        mi += 1u64
+                                    }
+                                }
+                            }
+                            v.col("think-card", ui.Box { w: .Fill, style: card_st }) { mut v =>
+                                v.row("thinking", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, gap: 16.0, pad: ui.Insets.xy(18.0, 14.0) }) { mut v =>
+                                    draw_setting_row_hdr("Thinking level", "Reasoning depth for the active model", p, zoom_pct, mut v)
+                                    v.row("ctrl", ui.Box { w: .Hug, gap: 2.0, style: seg_track_st }) { mut v =>
+                                        if s.available_thinking_levels.len() == 0u64 {
+                                            draw_seg_option("off", "off", s.session.thinking_level == "off", .SelectThinking("off"), p, zoom_pct, mut v)
+                                        } else {
+                                            let li: u64 = 0u64
+                                            while li < s.available_thinking_levels.len() {
+                                                let lvl = s.available_thinking_levels[li]
+                                                draw_seg_option("l-${li}", lvl, lvl == s.session.thinking_level, .SelectThinking(lvl.clone()), p, zoom_pct, mut v)
+                                                li += 1u64
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

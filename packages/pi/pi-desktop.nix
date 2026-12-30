@@ -4,6 +4,7 @@
   blood,
   pi,
   git,
+  wl-clipboard,
   binutils,
   makeWrapper,
   coreutils,
@@ -135,7 +136,7 @@ in
       cp pi-desktop "$out/libexec/pi-desktop/pi-desktop"
       makeWrapper "$out/libexec/pi-desktop/pi-desktop" "$out/bin/pi-desktop" \
         --set-default PI_DESKTOP_PI_BIN "${managedPi}/bin/pi" \
-        --suffix PATH : "${lib.makeBinPath [git]}" \
+        --suffix PATH : "${lib.makeBinPath [git wl-clipboard]}" \
         --prefix LD_LIBRARY_PATH : "${lib.makeLibraryPath runtimeLibs}"
 
       cat > "$out/share/applications/pi-desktop.desktop" <<'EOF'

@@ -1,10 +1,13 @@
 namespace pi_desktop
 
-priv fn modal_backdrop_color(theme: ThemeMode, p: Palette) -> ui.Color {
-    match theme {
-        .Dawn => ui.Color.with_alpha(p.text, 0.25)
-        .Dark => ui.Color.with_alpha(p.base, 0.65)
-    }
+// OpenCode dialog sizes matching crates/opencode-ui/src/dialog.rs.
+pub const DIALOG_NORMAL_W: f32 = 480.0
+pub const DIALOG_NORMAL_H: f32 = 368.0
+pub const DIALOG_LARGE_W: f32 = 680.0
+pub const DIALOG_LARGE_H: f32 = 600.0
+
+priv fn modal_backdrop_color(_theme: ThemeMode, p: Palette) -> ui.Color {
+    p.scrim
 }
 
 priv fn diff_file_summary(f: FileDiff) -> str {
@@ -306,7 +309,7 @@ pub fn draw_ext_ui_modal(s: AppState, req: ExtUiKind, p: Palette, mut v: ui.View
     let field_st = v.style(ui.Style {
         bg: .Some(p.base)
         border: .Some(p.divider)
-        hover_border: .Some(p.muted)
+        hover_border: .Some(p.border_strong)
         border_w: 1.0
         color: .Some(p.text)
         radius: 8.0
@@ -316,7 +319,7 @@ pub fn draw_ext_ui_modal(s: AppState, req: ExtUiKind, p: Palette, mut v: ui.View
 
     v.col("ext-modal", ui.Box { w: .Fill, h: .Fill, style: backdrop, align: .Center, justify: .Center }) { mut v =>
         v.key(ui.KeyIn.Escape, ui.Mods {}, .ExtCancel)
-        v.col("card", ui.Box { w: .Fixed(520.0), gap: 14.0, style: panel }) { mut v =>
+        v.col("card", ui.Box { w: .Fixed(DIALOG_NORMAL_W), max_h: DIALOG_NORMAL_H, gap: 14.0, style: panel }) { mut v =>
             match req {
                 .Confirm { title, message, .. } => {
                     v.text("title", title, title_st)
@@ -406,7 +409,7 @@ pub fn draw_model_picker(s: AppState, p: Palette, mut v: ui.View<Msg>) {
     let field_st = v.style(ui.Style {
         bg: .Some(p.base)
         border: .Some(p.divider)
-        hover_border: .Some(p.muted)
+        hover_border: .Some(p.border_strong)
         border_w: 1.0
         color: .Some(p.text)
         radius: 8.0
@@ -432,7 +435,7 @@ pub fn draw_model_picker(s: AppState, p: Palette, mut v: ui.View<Msg>) {
 
     v.col("model-picker", ui.Box { w: .Fill, h: .Fill, style: backdrop, align: .Center, justify: .Center }) { mut v =>
         v.key(ui.KeyIn.Escape, ui.Mods {}, .CloseModelPicker)
-        v.col("card", ui.Box { w: .Fixed(560.0), max_h: 520.0, gap: 12.0, style: panel }) { mut v =>
+        v.col("card", ui.Box { w: .Fixed(DIALOG_LARGE_W), h: .Fixed(DIALOG_LARGE_H), gap: 12.0, style: panel }) { mut v =>
             v.row("hdr", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
                 v.text("title", "Select Model", title_st)
                 v.button_styled("close", "×", close_st, .CloseModelPicker)
@@ -520,7 +523,7 @@ pub fn draw_thinking_picker(s: AppState, p: Palette, mut v: ui.View<Msg>) {
 
     v.col("thinking-picker", ui.Box { w: .Fill, h: .Fill, style: backdrop, align: .Center, justify: .Center }) { mut v =>
         v.key(ui.KeyIn.Escape, ui.Mods {}, .CloseThinkingPicker)
-        v.col("card", ui.Box { w: .Fixed(360.0), gap: 10.0, style: panel }) { mut v =>
+        v.col("card", ui.Box { w: .Fixed(DIALOG_NORMAL_W), max_h: DIALOG_NORMAL_H, gap: 10.0, style: panel }) { mut v =>
             v.row("hdr", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
                 v.text("title", "Thinking Level", title_st)
                 v.button_styled("close", "×", close_st, .CloseThinkingPicker)
@@ -545,6 +548,122 @@ pub fn draw_thinking_picker(s: AppState, p: Palette, mut v: ui.View<Msg>) {
                         }
                         li += 1u64
                     }
+                }
+            }
+        }
+    }
+}
+
+/// Search Sessions command palette modal (OpenCode `Large` dialog: 680x600).
+pub fn draw_search_sessions_modal(s: AppState, p: Palette, mut v: ui.View<Msg>) {
+    let backdrop = v.style(ui.Style {
+        bg: .Some(p.scrim)
+        overlay: true
+        blocks_input: true
+        pad: ui.Insets.all(28.0)
+    })
+    let panel = v.style(ui.Style {
+        bg: .Some(p.bg_base)
+        border: .Some(p.border_base)
+        border_w: 1.0
+        radius: 12.0
+        shadow_blur: 24.0
+        shadow_dy: 8.0
+        shadow_alpha: 0.16
+        pad: ui.Insets.all(18.0)
+    })
+    let title_st = v.style(ui.Style {
+        color: .Some(p.text)
+        font: ui.Font { size_pt: 15.0, face: ui.FACE_SEMIBOLD }
+    })
+    let close_st = v.style(ui.Style {
+        hover_bg: .Some(p.hover)
+        color: .Some(p.muted)
+        radius: 6.0
+        pad: ui.Insets.xy(8.0, 4.0)
+        font: ui.Font { size_pt: 12.0, face: ui.FACE_MEDIUM }
+    })
+    let field_st = v.style(ui.Style {
+        bg: .Some(p.layer1)
+        border: .Some(p.border_base)
+        hover_border: .Some(p.border_strong)
+        border_w: 1.0
+        color: .Some(p.text)
+        radius: 8.0
+        pad: ui.Insets.xy(12.0, 8.0)
+        font: ui.Font { size_pt: TYPO_UI_PT }
+    })
+    let row_st = v.style(ui.Style {
+        hover_bg: .Some(p.hover)
+        radius: 6.0
+        pad: ui.Insets.xy(10.0, 8.0)
+    })
+    let row_active_st = v.style(ui.Style {
+        bg: .Some(p.row_active)
+        radius: 6.0
+        pad: ui.Insets.xy(10.0, 8.0)
+    })
+    let name_st = v.style(ui.Style {
+        color: .Some(p.text)
+        font: ui.Font { size_pt: TYPO_UI_PT, face: ui.FACE_MEDIUM }
+    })
+    let meta_st = v.style(ui.Style {
+        color: .Some(p.faint)
+        font: ui.Font { size_pt: TYPO_UI_SMALL_PT }
+    })
+    let av_txt_st = v.style(ui.Style {
+        color: .Some(p.avatar_fg)
+        font: ui.Font { size_pt: 10.5, face: ui.FACE_SEMIBOLD }
+    })
+
+    v.col("search-sessions", ui.Box { w: .Fill, h: .Fill, style: backdrop, align: .Center, justify: .Center }) { mut v =>
+        v.key(ui.KeyIn.Escape, ui.Mods {}, .CloseSearchSessions)
+        v.col("card", ui.Box { w: .Fixed(680.0), h: .Fixed(600.0), gap: 12.0, style: panel }) { mut v =>
+            v.row("hdr", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
+                v.text("title", "Search sessions", title_st)
+                v.button_styled("close", "×", close_st, .CloseSearchSessions)
+            }
+            v.field("query", "Search by title, project, path, or id…", s.session_search_query, ui.FieldSpec { w: .Fill, h: .Fixed(38.0), style: field_st }, |move t| .SetSessionSearchQuery(move t))
+            v.scroll("list", ui.Box { w: .Fill, h: .Fill, gap: 2.0 }) { mut v =>
+                let shown: u64 = 0u64
+                let si: u64 = 0u64
+                while si < s.discovered_sessions.len() {
+                    let ent = s.discovered_sessions[si]
+                    if session_matches_search(ent, s.session_search_query) {
+                        let active = is_active_session(s, ent)
+                        let sw_key = if ent.project != "" { ent.project.clone() } else { ent.title.clone() }
+                        let sw = avatar_swatch(p, sw_key)
+                        let av_st = v.style(ui.Style {
+                            bg: .Some(sw.bg)
+                            border: .Some(sw.border)
+                            border_w: 1.0
+                            radius: 4.0
+                        })
+                        let meta = if ent.project != "" && ent.display_time != "" {
+                            "${ent.project} · ${ent.display_time}"
+                        } else if ent.project != "" {
+                            ent.project.clone()
+                        } else {
+                            ent.display_time.clone()
+                        }
+                        v.row("sr-${si}", ui.Box { w: .Fill, justify: .SpaceBetween, align: .Center, gap: 10.0, style: if active { row_active_st } else { row_st } }) { mut v =>
+                            v.on_click(.SwitchSession(ent.path.clone()))
+                            v.row("left", ui.Box { w: .Hug, gap: 9.0, align: .Center }) { mut v =>
+                                v.row("av", ui.Box { w: .Fixed(18.0), h: .Fixed(18.0), align: .Center, justify: .Center, style: av_st }) { mut v =>
+                                    v.text("ch", avatar_letter(sw_key), av_txt_st)
+                                }
+                                v.text("title", if ent.title != "" { ent.title.clone() } else { "New session" }, name_st)
+                            }
+                            if meta != "" {
+                                v.text("meta", meta, meta_st)
+                            }
+                        }
+                        shown += 1u64
+                    }
+                    si += 1u64
+                }
+                if shown == 0u64 {
+                    v.text("empty", "No matching sessions.", meta_st)
                 }
             }
         }
