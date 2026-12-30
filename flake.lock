@@ -66,6 +66,23 @@
         "type": "github"
       }
     },
+    "ferriscope": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1798106083,
+        "narHash": "sha256-UpMfWUMQ5qxoBu2SvrbOMdvJLh86coF35XahMy8ea/c=",
+        "owner": "hgaiser",
+        "repo": "ferriscope",
+        "rev": "ccddff7ddf703fff39d441ef8e2fad2d3fb74590",
+        "type": "github"
+      },
+      "original": {
+        "owner": "hgaiser",
+        "ref": "v0.6.3",
+        "repo": "ferriscope",
+        "type": "github"
+      }
+    },
     "flake-compat": {
       "flake": false,
       "locked": {
@@ -506,6 +523,28 @@
         "type": "github"
       }
     },
+    "moonshine": {
+      "inputs": {
+        "ferriscope": "ferriscope",
+        "nixpkgs": [
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1798320258,
+        "narHash": "sha256-brJhSDuT1JqQCNMHEH2FNesERLT4VJaXoAVylCdNbSw=",
+        "owner": "hgaiser",
+        "repo": "moonshine",
+        "rev": "b239e6fc1126e94db768190dc3d9201c7da76a3b",
+        "type": "github"
+      },
+      "original": {
+        "owner": "hgaiser",
+        "ref": "v0.24.0",
+        "repo": "moonshine",
+        "type": "github"
+      }
+    },
     "nix-index-database": {
       "inputs": {
         "nixpkgs": [
@@ -603,6 +642,7 @@
         "hyprland": "hyprland",
         "libfenix": "libfenix",
         "luvus": "luvus",
+        "moonshine": "moonshine",
         "nix-index-database": "nix-index-database",
         "nixpkgs": "nixpkgs_2",
         "rex": "rex",

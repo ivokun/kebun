@@ -236,6 +236,7 @@ in {
     includes = sharedHostAspects;
 
     nixos.imports = [
+      inputs.moonshine.nixosModules.default
       ../hosts/ume
     ];
   };

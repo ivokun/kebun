@@ -77,5 +77,14 @@
       url = "https://pkgs.superlogical.com/rex/nix/snapshot.tar.gz";
       inputs.nixpkgs.follows = "nixpkgs";
     };
+
+    # Headless game streaming server for Moonlight clients (ume only).
+    # Pinned ahead of nixpkgs' 0.19.2 for the Mesa 26.3+ AMD black-frame fix
+    # (#314), bubblewrap gamepad isolation (72-moonshine-isolation.rules),
+    # per-session PipeWire/WirePlumber, and Moonlight packet-reorder fix (#355).
+    moonshine = {
+      url = "github:hgaiser/moonshine/v0.24.0";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
   };
 }

@@ -16,6 +16,7 @@
     ./hardware-configuration.nix
     ./backup.nix
     ./binary-cache.nix
+    ./moonshine.nix
   ];
 
   # ─── AMD Radeon RX 9060 XT / Navi 44 (discrete dGPU, amdgpu) ───
